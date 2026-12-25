@@ -1,0 +1,19 @@
+# Render blueprint: backend (Docker). The frontend deploys to Vercel (see README).
+services:
+  - type: web
+    name: twiggy-genie-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: MONGODB_URI
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: CORS_ORIGINS
+        sync: false # e.g. https://your-frontend.vercel.app
+      - key: ALLOW_MEMORY_DB
+        value: "false"
