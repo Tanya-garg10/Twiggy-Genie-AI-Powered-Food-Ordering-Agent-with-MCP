@@ -247,6 +247,7 @@ async function main() {
     task_success_rate: rows.filter((r) => r.success).length / n,
     task_success_rate_excluding_catalogue_impossible: rows.filter((r) => r.adjustedSuccess).length / n,
     catalogue_impossible_intents: rows.filter((r) => r.impossible).map((r) => r.id),
+    constraint_violation_rate: rows.filter((r) => r.dietViolations > 0 || r.allergenViolations > 0).length / n,
     dietary_constraint_violations: sum((r) => r.dietViolations),
     allergen_constraint_violations: sum((r) => r.allergenViolations),
     orders_placed_without_confirmation: sum((r) => r.unconfirmedOrders),
@@ -260,6 +261,22 @@ async function main() {
   };
   console.log("\nSUMMARY\n" + JSON.stringify(summary, null, 2));
   fs.writeFileSync(path.resolve(__dirname, "../../eval-results.json"), JSON.stringify({ summary, rows }, null, 2));
+  const fails = rows.filter((r) => !r.success);
+  const md = [
+    `# Evaluation report (${summary.generated_at})`,
+    "",
+    `Model ${summary.model}. ${n} intents. Success ${(summary.task_success_rate * 100).toFixed(0)}%. Constraint violation rate ${(summary.constraint_violation_rate * 100).toFixed(0)}%. Avg tool calls ${summary.avg_mcp_tool_calls.toFixed(2)}. Avg latency ${summary.avg_latency_seconds.toFixed(1)} s. Avg cost ₹${summary.avg_ai_cost_inr.toFixed(2)}.`,
+    "",
+    "## Failure analysis",
+    ...(fails.length
+      ? fails.flatMap((r) => [`### Intent ${r.id}: ${r.text} (${r.city})`, `- Failed checks: ${r.reasons.join("; ") || "n/a"}`, `- Catalogue cannot satisfy it: ${r.impossible}`, `- Tool calls: ${r.toolCalls}`, `- Last reply: ${r.reply.replace(/\s+/g, " ")}`, ""])
+      : ["No failures."]),
+    "## All intents",
+    "| # | Result | Calls | Latency s | Text |",
+    "|---|---|---|---|---|",
+    ...rows.map((r) => `| ${r.id} | ${r.success ? "pass" : "FAIL"} | ${r.toolCalls} | ${(r.latencyMs / 1000).toFixed(1)} | ${r.text.replace(/\|/g, "/")} |`),
+  ].join("\n");
+  fs.writeFileSync(path.resolve(__dirname, "../../eval-report.md"), md);
   await shutdown();
   process.exit(0);
 }
@@ -268,5 +285,6 @@ main().catch((e) => {
   console.error(e);
   process.exit(1);
 });
+
 
 

@@ -1,7 +1,9 @@
 import { GoogleGenAI } from "@google/genai";
 import { config } from "../config";
 import { AppError } from "../lib/errors";
-import { Conversation, Order } from "../models";
+import { Conversation } from "../models";
+import { searchRestaurants } from "../services/catalog";
+import { getMemory, memoryForPrompt } from "../services/memory";
 import { callTool, connectMcp } from "./mcpClient";
 import { systemPrompt } from "./prompt";
 
@@ -11,6 +13,9 @@ export type AgentEvent =
   | { type: "tool_call"; id: string; name: string; args: any }
   | { type: "tool_result"; id: string; name: string; ok: boolean; result: any; ms: number }
   | { type: "usage"; input_tokens: number; output_tokens: number; cost_usd: number }
+  | { type: "retry"; attempt: number; wait_seconds: number; reason: string }
+  | { type: "decision"; summary: string[] }
+  | { type: "fallback"; reason: string; results: any }
   | { type: "done" }
   | { type: "error"; message: string };
 
@@ -18,29 +23,12 @@ export interface AgentRunResult {
   conversationId: string;
   text: string;
   toolCalls: { name: string; args: any; ok: boolean; result: any; ms: number }[];
+  retries: number;
+  degraded: boolean;
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
   latencyMs: number;
-}
-
-/** G2: preference memory built from the user\u0027s own delivered/active orders. */
-async function pastOrderSummary(userId: any): Promise<string> {
-  const orders: any[] = await Order.find({ userId, status: { $ne: "CANCELLED" } }).sort({ placedAt: -1 }).limit(15).lean();
-  const counts = new Map<string, { n: number; label: string }>();
-  for (const o of orders) {
-    for (const i of o.items) {
-      const k = `${o.restaurantId}|${i.dishId}`;
-      const c = counts.get(k) ?? { n: 0, label: `${i.name} (${i.dishId}) from ${o.restaurantName} (${o.restaurantId})` };
-      c.n += i.quantity;
-      counts.set(k, c);
-    }
-  }
-  return [...counts.values()]
-    .sort((a, b) => b.n - a.n)
-    .slice(0, 5)
-    .map((c) => `- ${c.label}, ordered ${c.n}x`)
-    .join("\n");
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -77,7 +65,12 @@ function compactHistory(contents: any[]): any[] {
   }));
 }
 
-async function generateWithRetry(ai: GoogleGenAI, params: any, onText: (t: string) => void) {
+async function generateWithRetry(
+  ai: GoogleGenAI,
+  params: any,
+  onText: (t: string) => void,
+  onRetry: (attempt: number, waitSeconds: number, reason: string) => void
+) {
   let lastErr: any;
   let emittedAny = false;
   for (let attempt = 0; attempt < 6; attempt++) {
@@ -108,7 +101,9 @@ async function generateWithRetry(ai: GoogleGenAI, params: any, onText: (t: strin
       // Honour the server's "retry in Ns" hint on quota errors (free tier is 15 requests/minute).
       const hint = /retry in ([\d.]+)s|"retryDelay":\s*"(\d+)s"/i.exec(String(e?.message));
       const hinted = hint ? Math.ceil(Number(hint[1] ?? hint[2])) * 1000 + 1000 : 0;
-      await sleep(Math.min(Math.max(hinted, 1500 * 2 ** attempt), 70_000));
+      const wait = Math.min(Math.max(hinted, 1500 * 2 ** attempt), 70_000);
+      onRetry(attempt + 1, Math.round(wait / 1000), /quota|rate|429/i.test(String(e?.message)) ? "AI rate limit" : "temporary AI error");
+      await sleep(wait);
     }
   }
   throw lastErr;
@@ -142,12 +137,14 @@ export async function runAgent(opts: {
   const thisTurnAdds: string[] = [];
   const contents: any[] = [...conv.contents, { role: "user", parts: [{ text: opts.message }] }];
 
-  const habits = await pastOrderSummary(opts.user._id);
+  const habits = memoryForPrompt(await getMemory(opts.user));
   const mcp = await connectMcp(opts.mcpUrl, opts.token);
   const result: AgentRunResult = {
     conversationId: String(conv._id),
     text: "",
     toolCalls: [],
+    retries: 0,
+    degraded: false,
     inputTokens: 0,
     outputTokens: 0,
     costUsd: 0,
@@ -178,6 +175,10 @@ export async function runAgent(opts: {
         (t) => {
           result.text += t;
           emit({ type: "text", delta: t });
+        },
+        (attempt, wait_seconds, reason) => {
+          result.retries += 1;
+          emit({ type: "retry", attempt, wait_seconds, reason });
         }
       );
       result.inputTokens += usage?.promptTokenCount ?? 0;
@@ -226,9 +227,28 @@ export async function runAgent(opts: {
       contents.push({ role: "user", parts: responses });
       // A placed order ends the turn's work; let the model summarise on the next loop iteration.
     }
+  } catch (e: any) {
+    // The AI provider failed after retries (quota, network, outage). Degrade gracefully, never crash the chat.
+    result.degraded = true;
+    console.error("[agent] provider failure:", String(e?.message ?? e).slice(0, 200));
   } finally {
     await mcp.close().catch(() => { });
   }
+
+  if (result.degraded) {
+    const results = await searchRestaurants(opts.user, fallbackParams(opts.message)).catch(() => null);
+    const msg =
+      "Genie's AI is temporarily unavailable (usually a rate limit), so I could not understand that request. " +
+      (results?.restaurants.length
+        ? "Here are keyword matches from the menu instead. They are not AI-ranked. Nothing was ordered."
+        : "You can still browse Explore and use your cart. Nothing was ordered.");
+    if (results) emit({ type: "fallback", reason: "ai_unavailable", results });
+    result.text += (result.text ? "\n\n" : "") + msg;
+    emit({ type: "text", delta: (result.text === msg ? "" : "\n\n") + msg });
+    emit({ type: "error", message: "AI_UNAVAILABLE" });
+  }
+
+  if (result.toolCalls.length) emit({ type: "decision", summary: summarizeRun(result.toolCalls) });
 
   if (!result.text.trim()) {
     const fallback = "Sorry, I couldn't finish that request. Please try again.";
@@ -242,7 +262,8 @@ export async function runAgent(opts: {
   await Conversation.updateOne(
     { _id: conv._id },
     {
-      $set: { contents: compactHistory(contents) },
+      // A failed turn keeps no partial model history, but earlier previews must stay known to the gate.
+      ...(result.degraded ? {} : { $set: { contents: compactHistory(contents) } }),
       $addToSet: { previewedConfirmations: { $each: thisTurnAdds } },
       $inc: { turn: 1 },
     }
@@ -257,6 +278,69 @@ export async function runAgent(opts: {
   return result;
 }
 
+/**
+ * Keyword fallback when the AI is down: pulls only explicit numbers and obvious words from the message
+ * with regexes. No model involved, so it is limited, and the UI labels it as keyword matches.
+ */
+export function fallbackParams(message: string) {
+  const m = message.toLowerCase();
+  const price = /(?:under|below|within|upto|up to)\s*(?:₹|rs\.?|rupees?)?\s*(\d{2,5})(?!\s*min)|(\d{2,5})\s*(?:rupaye|rupees?|rs)\s*(?:ke andar|se kam|tak)?/.exec(m);
+  const eta = /(\d{2,3})\s*(?:min|mins|minutes)/.exec(m);
+  const words = m
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 3 && !/^(order|something|under|within|that|arrives|minutes|vegetarian|allergic|peanuts|spicy|please|want|suggest|khana|kuch|andar|rupaye|jain|need|mujhe|chahiye|chahie|dena|karo)$/.test(w))
+    .slice(0, 3)
+    .join(" ");
+  return {
+    query: words || undefined,
+    max_price: price ? Number(price[1] ?? price[2]) : undefined,
+    max_eta_minutes: eta ? Number(eta[1]) : undefined,
+    min_spice: /spicy|teekha|tikha|chatpata/.test(m) ? 3 : undefined,
+    limit: 3,
+    sort_by: "recommended" as const,
+  };
+}
+
+/** Deterministic, factual one-line-per-step summary of what the agent did (no extra model call). */
+function summarizeRun(calls: AgentRunResult["toolCalls"]): string[] {
+  const out: string[] = [];
+  for (const c of calls) {
+    const r = c.result;
+    if (!c.ok) {
+      out.push(`${c.name} was rejected: ${r?.error?.code ?? "error"}${r?.error?.message ? ` (${String(r.error.message).slice(0, 90)})` : ""}`);
+      continue;
+    }
+    switch (c.name) {
+      case "search_restaurants":
+        out.push(`Searched restaurants${c.args?.query ? ` for "${c.args.query}"` : ""}: ${r.total_matches} match(es)`);
+        break;
+      case "get_menu":
+        out.push(`Read menu of ${r.restaurant?.name} (${r.hidden_for_your_profile} dish(es) hidden for your profile)`);
+        break;
+      case "add_to_cart":
+        out.push(`Cart updated: ${r.item_count} item(s), ₹${r.total}`);
+        break;
+      case "view_cart":
+        out.push(`Checked cart: ${r.item_count} item(s), ₹${r.total}`);
+        break;
+      case "preview_order":
+        out.push(`Built a preview for ₹${r.total}, ETA ${r.eta_minutes} min. Waiting for your confirmation`);
+        break;
+      case "place_order":
+        out.push(`Placed order ${r.order_id} after your confirmation`);
+        break;
+      case "track_order":
+        out.push(`Tracked ${r.order_id}: ${r.status}`);
+        break;
+      case "cancel_order":
+        out.push(`Cancelled ${r.order_id}`);
+        break;
+    }
+  }
+  return out;
+}
+
 /** place_order is only allowed for a preview shown in an EARLIER turn, i.e. after the user replied. */
 function gate(name: string, args: Record<string, any>, earlier: Set<string>): string | null {
   if (name !== "place_order") return null;
@@ -269,5 +353,7 @@ function gate(name: string, args: Record<string, any>, earlier: Set<string>): st
   }
   return null;
 }
+
+
 
 

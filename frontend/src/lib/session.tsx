@@ -9,6 +9,8 @@ interface Session {
   cart: Cart | null;
   refreshCart: () => Promise<void>;
   setUser: (u: User) => void;
+  favs: Set<string>;
+  setFav: (id: string, on: boolean) => void;
   logout: () => void;
   toast: (msg: string, tone?: "ok" | "err") => void;
 }
@@ -20,6 +22,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [cart, setCart] = useState<Cart | null>(null);
+  const [favs, setFavs] = useState<Set<string>>(new Set());
+  const setFav = useCallback((id: string, on: boolean) => setFavs((s) => { const n = new Set(s); on ? n.add(id) : n.delete(id); return n; }), []);
   const [toastMsg, setToastMsg] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
 
   const refreshCart = useCallback(async () => {
@@ -46,6 +50,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       .then((r) => {
         setUser(r.user);
         refreshCart();
+        api.memory().then((m) => setFavs(new Set(m.favourites.map((f) => f.dish_id)))).catch(() => {});
       })
       .catch(() => logout());
   }, [router, logout, refreshCart]);
@@ -67,7 +72,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     );
   }
   return (
-    <Ctx.Provider value={{ user, cart, refreshCart, setUser, logout, toast }}>
+    <Ctx.Provider value={{ user, cart, refreshCart, setUser, favs, setFav, logout, toast }}>
       {children}
       {toastMsg && (
         <div
@@ -82,3 +87,4 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     </Ctx.Provider>
   );
 }
+

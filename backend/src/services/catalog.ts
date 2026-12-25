@@ -2,7 +2,9 @@ import { AppError } from "../lib/errors";
 import { etaMinutes, haversineKm } from "../lib/geo";
 import { sanitizeUntrusted } from "../lib/text";
 import { Dish, Restaurant } from "../models";
-import { dishViolation } from "./guardrails";
+import { dishViolation, effectiveBudget } from "./guardrails";
+import { getMemory } from "./memory";
+import { Mood, scoreDish } from "./scoring";
 
 export interface SearchParams {
   query?: string;
@@ -13,7 +15,10 @@ export interface SearchParams {
   max_eta_minutes?: number;
   min_spice?: number;
   max_spice?: number;
-  sort_by?: "relevance" | "rating" | "eta" | "price";
+  sort_by?: "relevance" | "rating" | "eta" | "price" | "recommended";
+  mood?: Mood;
+  /** Dish id to find substitutes for (similar dishes, same restaurant preferred). */
+  similar_to?: string;
   veg?: boolean;
   include_closed?: boolean;
   limit?: number;
@@ -87,10 +92,23 @@ export async function searchRestaurants(user: any, p: SearchParams) {
     if (!byRest.has(k)) byRest.set(k, []);
     byRest.get(k)!.push(d);
   }
-  const toks = tokens(p.query);
+  let queryText = p.query;
+  let excludeId: string | null = null;
+  let similarRef: any = null;
+  if (p.similar_to) {
+    similarRef = await Dish.findById(p.similar_to).lean();
+    if (similarRef) {
+      excludeId = String(similarRef._id);
+      queryText = `${queryText ?? ""} ${similarRef.name.replace(/\s*\(.*?\)\s*/g, " ")}`;
+    }
+  }
+  const memory = await getMemory(user);
+  const budget = effectiveBudget(user.profile);
+  const profileLite = { spice: user.profile.spice ?? null, cuisines: user.profile.cuisines ?? [] };
+  const toks = tokens(queryText);
   // Bare numbers only count as the trailing number of a restaurant name ("Spice House 7"),
   // and only when a word of that name also matched. This avoids "30 minutes" matching R030.
-  const nums = (p.query || "").match(/\b\d{1,3}\b/g) ?? [];
+  const nums = (queryText || "").match(/\b\d{1,3}\b/g) ?? [];
   const per = p.dishes_per_restaurant ?? 4;
   const out: any[] = [];
 
@@ -100,8 +118,9 @@ export async function searchRestaurants(user: any, p: SearchParams) {
     const wordHits = toks.filter((t) => meta.includes(t)).length;
     const numHit = wordHits > 0 && nums.some((n) => new RegExp(`\\b${n}$`).test(nameLc));
     const metaHits = wordHits + (numHit ? 3 : 0);
-    const scored: { d: any; score: number }[] = [];
+    const scored: { d: any; score: number; s: number }[] = [];
     for (const d of byRest.get(String(r._id)) || []) {
+      if (excludeId && String(d._id) === excludeId) continue;
       if (dishViolation(user.profile, d)) continue; // hard guardrail: never surface unsafe dishes
       if (p.veg && d.veg_type !== "veg") continue;
       if (p.max_price !== undefined && d.price > p.max_price) continue;
@@ -111,12 +130,13 @@ export async function searchRestaurants(user: any, p: SearchParams) {
       if (p.max_eta_minutes !== undefined && pub.eta_minutes > p.max_eta_minutes) continue;
       const dishLc = d.name.toLowerCase();
       const dishHits = toks.filter((t) => dishLc.includes(t)).length;
-      const score = dishHits * 2 + metaHits;
+      const score = dishHits * 2 + metaHits + (similarRef && String(d.restaurant_id) === String(similarRef.restaurant_id) ? 3 : 0);
       if (toks.length && score === 0) continue;
-      scored.push({ d: pub, score });
+      const rec = scoreDish(profileLite, d, r, pub.eta_minutes, { mood: p.mood, memory, budget });
+      scored.push({ d: { ...pub, why: rec.reasons }, score, s: rec.score });
     }
     if (!scored.length) continue;
-    scored.sort((a, b) => b.score - a.score || b.d.rating - a.d.rating);
+    scored.sort((a, b) => b.score - a.score || b.s - a.s || b.d.rating - a.d.rating);
     const matching = scored.slice(0, per).map((s) => s.d);
     out.push({
       ...publicRestaurant(r, user),
@@ -124,10 +144,12 @@ export async function searchRestaurants(user: any, p: SearchParams) {
       matching_dish_count: scored.length,
       matching_dishes: matching,
       _score: Math.max(...scored.map((s) => s.score)),
+      _rec: Math.max(...scored.map((s) => s.s)),
     });
   }
-  const sort = p.sort_by ?? "relevance";
+  const sort = p.sort_by ?? (p.mood ? "recommended" : "relevance");
   out.sort((a, b) => {
+    if (sort === "recommended") return b._rec - a._rec;
     if (sort === "rating") return b.rating - a.rating;
     if (sort === "eta") return a.best_eta_minutes - b.best_eta_minutes;
     if (sort === "price")
@@ -138,7 +160,7 @@ export async function searchRestaurants(user: any, p: SearchParams) {
   return {
     city,
     total_matches: out.length,
-    restaurants: out.slice(0, limit).map(({ _score, ...rest }) => rest),
+    restaurants: out.slice(0, limit).map(({ _score, _rec, ...rest }) => rest),
   };
 }
 
@@ -156,4 +178,5 @@ export async function getMenu(user: any, restaurantId: string) {
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 

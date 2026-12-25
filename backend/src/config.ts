@@ -22,6 +22,11 @@ export const config = {
   confirmationTtlSeconds: num(process.env.CONFIRMATION_TTL_SECONDS, 300),
   highValueThreshold: num(process.env.HIGH_VALUE_THRESHOLD, 2000),
   deliveryFee: num(process.env.DELIVERY_FEE, 0),
+  // An identical order placed within this window and still active is treated as a duplicate.
+  duplicateWindowSeconds: num(process.env.DUPLICATE_WINDOW_SECONDS, 60),
+  demoEnabled: process.env.DEMO_MODE_ENABLED !== "false",
+  demoTtlHours: num(process.env.DEMO_TTL_HOURS, 12),
+  timezoneOffsetMinutes: num(process.env.TZ_OFFSET_MINUTES, 330),
   travelSpeedKmph: num(process.env.TRAVEL_SPEED_KMPH, 25),
   handoffMinutes: num(process.env.HANDOFF_MINUTES, 5),
   // Order simulator: seconds spent in each stage before advancing.
@@ -49,3 +54,4 @@ export const CITY_CENTERS: Record<string, { lat: number; lng: number }> = {
   Pune: { lat: 18.5204, lng: 73.8567 },
 };
 export const CITIES = Object.keys(CITY_CENTERS);
+

@@ -1,15 +1,18 @@
 "use client";
-import { Compass, Receipt, Settings2, Sparkles, UserRound, ShoppingBag } from "lucide-react";
+import { Activity, Compass, Home, MessageCircle, PiggyBank, Receipt, ShoppingBag, UserRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSession } from "@/lib/session";
 
 const NAV = [
-  { href: "/genie", label: "Genie", icon: Sparkles },
-  { href: "/explore", label: "Explore", icon: Compass },
-  { href: "/orders", label: "Orders", icon: Receipt },
-  { href: "/preferences", label: "Preferences", icon: Settings2 },
-  { href: "/profile", label: "Profile", icon: UserRound },
+  { href: "/genie", label: "Home", icon: Home, mobile: true },
+  { href: "/chat", label: "Chat", icon: MessageCircle, mobile: true },
+  { href: "/explore", label: "Explore", icon: Compass, mobile: true },
+  { href: "/cart", label: "Cart", icon: ShoppingBag, mobile: false },
+  { href: "/orders", label: "Orders", icon: Receipt, mobile: true },
+  { href: "/insights", label: "Budget", icon: PiggyBank, mobile: false },
+  { href: "/observability", label: "MCP Trace", icon: Activity, mobile: false },
+  { href: "/profile", label: "Profile", icon: UserRound, mobile: true },
 ];
 
 export function Logo({ small }: { small?: boolean }) {
@@ -35,7 +38,7 @@ export function Sidebar() {
   const { user, cart } = useSession();
   return (
     <>
-      <aside className="glass sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between border-y-0 border-l-0 p-5 lg:flex">
+      <aside className="glass sticky top-0 hidden h-[calc(100vh-var(--banner,0px))] w-64 shrink-0 flex-col justify-between border-y-0 border-l-0 p-5 lg:flex">
         <div>
           <Logo />
           <nav className="mt-9 space-y-1.5">
@@ -75,7 +78,7 @@ export function Sidebar() {
 
       {/* mobile bottom nav */}
       <nav className="glass fixed inset-x-0 bottom-0 z-40 flex justify-around border-x-0 border-b-0 px-2 py-2 lg:hidden">
-        {NAV.map(({ href, label, icon: Icon }) => {
+        {NAV.filter((n) => n.mobile).map(({ href, label, icon: Icon }) => {
           const active = path.startsWith(href);
           return (
             <Link
@@ -100,7 +103,7 @@ export function CartBadge({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="glass fixed right-4 top-4 z-40 flex items-center gap-2 rounded-2xl px-3.5 py-2 text-sm xl:hidden"
+      className="glass fixed right-4 top-[calc(1rem+var(--banner,0px))] z-40 flex items-center gap-2 rounded-2xl px-3.5 py-2 text-sm xl:hidden"
       aria-label="Open cart"
     >
       <ShoppingBag size={16} className="text-ember" />
@@ -111,4 +114,5 @@ export function CartBadge({ onClick }: { onClick: () => void }) {
     </button>
   );
 }
+
 

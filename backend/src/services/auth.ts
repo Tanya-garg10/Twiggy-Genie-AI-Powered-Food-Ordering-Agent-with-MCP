@@ -12,6 +12,10 @@ export const profileInput = z.object({
   city: z.preprocess(normalizeCity, z.enum(CITIES as [string, ...string[]])).optional(),
   budget: z.preprocess(normalizeBudget, z.number().positive().max(1_000_000).nullable()).optional(),
   address_text: z.string().max(200).optional(),
+  spice: z.number().int().min(0).max(5).nullable().optional(),
+  cuisines: z.array(z.string().min(1).max(30)).max(8).optional(),
+  daily_budget: z.number().positive().max(1_000_000).nullable().optional(),
+  weekly_budget: z.number().positive().max(10_000_000).nullable().optional(),
 });
 export type ProfileInput = z.infer<typeof profileInput>;
 
@@ -37,6 +41,10 @@ function buildProfile(p: ProfileInput, base?: any) {
     allergens: normalizeAllergens(p.allergens ?? base?.allergens ?? []),
     city,
     budget: p.budget !== undefined ? p.budget : base?.budget ?? null,
+    dailyBudget: p.daily_budget !== undefined ? p.daily_budget : base?.dailyBudget ?? null,
+    weeklyBudget: p.weekly_budget !== undefined ? p.weekly_budget : base?.weeklyBudget ?? null,
+    spice: p.spice !== undefined ? p.spice : base?.spice ?? null,
+    cuisines: p.cuisines ?? base?.cuisines ?? [],
     address: {
       label: base?.address?.label ?? "Home",
       text: p.address_text ?? (cityChanged ? `${city} city centre` : base?.address?.text) ?? `${city} city centre`,
@@ -129,6 +137,7 @@ export function bearerFrom(header: string | undefined): string | undefined {
 export function publicUser(u: any) {
   return {
     id: String(u._id),
+    is_demo: !!u.isDemo,
     email: u.email,
     name: u.name,
     profile: {
@@ -136,8 +145,13 @@ export function publicUser(u: any) {
       allergens: u.profile.allergens,
       city: u.profile.city,
       budget: u.profile.budget ?? null,
+      daily_budget: u.profile.dailyBudget ?? null,
+      weekly_budget: u.profile.weeklyBudget ?? null,
+      spice: u.profile.spice ?? null,
+      cuisines: u.profile.cuisines ?? [],
       address: { text: u.profile.address.text, lat: u.profile.address.lat, lng: u.profile.address.lng },
     },
   };
 }
+
 

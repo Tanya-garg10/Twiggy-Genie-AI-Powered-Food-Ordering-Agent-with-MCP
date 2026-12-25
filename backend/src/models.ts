@@ -19,11 +19,19 @@ const userSchema = new Schema(
     name: { type: String, default: "Foodie" },
     passwordHash: { type: String, default: null },
     isEval: { type: Boolean, default: false },
+    isDemo: { type: Boolean, default: false, index: true },
+    favourites: { type: [String], default: [] },
+    forgottenDishes: { type: [String], default: [] },
+    memoryResetAt: { type: Date, default: null },
     profile: {
       diet: { type: String, enum: DIETS, default: "nonveg" },
       allergens: { type: [String], default: [] },
       city: { type: String, default: "Bengaluru" },
       budget: { type: Number, default: null }, // max total per order, rupees
+      dailyBudget: { type: Number, default: null }, // alerts only, not enforced
+      weeklyBudget: { type: Number, default: null }, // alerts only, not enforced
+      spice: { type: Number, default: null }, // preferred spice level 0-5
+      cuisines: { type: [String], default: [] },
       address: {
         label: { type: String, default: "Home" },
         text: { type: String, default: "" },
@@ -84,6 +92,7 @@ const confirmationSchema = new Schema({
   cartFingerprint: { type: String, required: true },
   total: Number,
   highValue: Boolean,
+  allowDuplicate: { type: Boolean, default: false },
   expiresAt: { type: Date, required: true, index: { expires: 3600 } },
   usedAt: { type: Date, default: null },
   supersededAt: { type: Date, default: null },
@@ -96,6 +105,9 @@ const orderSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, required: true, index: true },
     restaurantId: String,
     restaurantName: String,
+    restaurantCuisine: String,
+    cartFingerprint: { type: String, index: true },
+    synthetic: { type: Boolean, default: false }, // demo/eval users: excluded from public "trending"
     items: [
       {
         _id: false,
@@ -136,6 +148,39 @@ const conversationSchema = new Schema(
   { timestamps: true }
 );
 
+orderSchema.index({ userId: 1, placedAt: -1 });
+orderSchema.index({ userId: 1, status: 1 });
+orderSchema.index({ status: 1, nextTransitionAt: 1 });
+confirmationSchema.index({ userId: 1, usedAt: 1, supersededAt: 1 });
+restaurantSchema.index({ city: 1, is_open: 1 });
+dishSchema.index({ restaurant_id: 1, price: 1 });
+
+const toolLogSchema = new Schema({
+  userId: { type: Schema.Types.ObjectId, required: true, index: true },
+  requestId: String,
+  tool: String,
+  args: Schema.Types.Mixed,
+  ok: Boolean,
+  errorCode: String,
+  resultPreview: String,
+  ms: Number,
+  at: { type: Date, default: Date.now, index: { expires: 60 * 60 * 24 * 7 } },
+});
+
+const groupSchema = new Schema({
+  _id: String, // short share code
+  ownerId: { type: Schema.Types.ObjectId, required: true, index: true },
+  ownerName: String,
+  city: String,
+  restaurantId: { type: String, default: null },
+  status: { type: String, enum: ["open", "checked_out"], default: "open" },
+  participants: [
+    { _id: false, pid: String, secretHash: String, name: String, diet: String, allergens: [String] },
+  ],
+  items: [{ _id: false, dishId: String, quantity: Number, pid: String, name: String }],
+  expiresAt: { type: Date, required: true, index: { expires: 0 } },
+});
+
 export const User = mongoose.models.User || mongoose.model("User", userSchema);
 export const Token = mongoose.models.Token || mongoose.model("Token", tokenSchema);
 export const Restaurant = mongoose.models.Restaurant || mongoose.model("Restaurant", restaurantSchema);
@@ -145,4 +190,10 @@ export const Confirmation = mongoose.models.Confirmation || mongoose.model("Conf
 export const Order = mongoose.models.Order || mongoose.model("Order", orderSchema);
 export const Conversation = mongoose.models.Conversation || mongoose.model("Conversation", conversationSchema);
 
+export const ToolLog = mongoose.models.ToolLog || mongoose.model("ToolLog", toolLogSchema);
+export const Group = mongoose.models.Group || mongoose.model("Group", groupSchema);
+
 export type UserDoc = InferSchemaType<typeof userSchema> & { _id: mongoose.Types.ObjectId };
+
+
+

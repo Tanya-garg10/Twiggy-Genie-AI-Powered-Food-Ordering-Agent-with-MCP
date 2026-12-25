@@ -1,337 +1,197 @@
 "use client";
-import { ArrowUp, PackageCheck, RotateCcw, Sparkles } from "lucide-react";
+import { ArrowUp, Clock, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { RestaurantCard } from "@/components/Cards";
-import { PreviewModal } from "@/components/PreviewModal";
-import { ToolTrace } from "@/components/ToolTrace";
-import { api, ApiError, streamChat } from "@/lib/api";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { DishRow, RestaurantCard } from "@/components/Cards";
+import { api, ApiError } from "@/lib/api";
 import { useSession } from "@/lib/session";
-import type { ChatMessage, Preview, ToolCall } from "@/lib/types";
+import type { Discover, Order, RecoDish } from "@/lib/types";
 
-const SUGGESTIONS = [
-  "Order something spicy under ₹300 that arrives within 30 minutes. I'm vegetarian and allergic to peanuts.",
-  "Ek light dinner chahiye under ₹250, kuch mild sa",
-  "Best-rated dessert near me, under ₹200",
-  "Track my last order",
+const MOODS = [
+  { id: "comfort", label: "Comfort food", emoji: "🍛" },
+  { id: "healthy", label: "Healthy eating", emoji: "🥗" },
+  { id: "celebration", label: "Celebration", emoji: "🎉" },
+  { id: "late_night", label: "Late-night cravings", emoji: "🌙" },
+  { id: "quick", label: "Quick meal", emoji: "⚡" },
 ];
 
-const uid = () => Math.random().toString(36).slice(2);
+const PROMPTS = [
+  "Order something spicy under ₹300 that arrives within 30 minutes. I'm vegetarian and allergic to peanuts.",
+  "Genie, 250 rupaye ke andar kuch spicy veg khana suggest karo",
+  "Order my usual",
+  "Build me a combo for 2 people under ₹600",
+];
 
-function RichText({ text }: { text: string }) {
-  const lines = text.split("\n");
-  return (
-    <div className="space-y-1.5 leading-relaxed">
-      {lines.map((ln, i) => {
-        const bullet = /^\s*[-*•]\s+/.test(ln);
-        const body = ln.replace(/^\s*[-*•]\s+/, "");
-        const parts = body.split(/(\*\*[^*]+\*\*)/g).map((p, j) =>
-          p.startsWith("**") && p.endsWith("**") ? (
-            <strong key={j} className="font-semibold text-white">
-              {p.slice(2, -2)}
-            </strong>
-          ) : (
-            <span key={j}>{p}</span>
-          )
-        );
-        if (!ln.trim()) return <div key={i} className="h-1" />;
-        return bullet ? (
-          <div key={i} className="flex gap-2 pl-1">
-            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-ember" />
-            <span>{parts}</span>
-          </div>
-        ) : (
-          <p key={i}>{parts}</p>
-        );
-      })}
-    </div>
-  );
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? "Late-night cravings" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 21 ? "Good evening" : "Late-night cravings";
 }
 
-export default function GeniePage() {
-  const { user, refreshCart, toast } = useSession();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [convId, setConvId] = useState<string | undefined>();
-  const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [lastOrder, setLastOrder] = useState<string | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
-  const abortRef = useRef<AbortController | null>(null);
+export default function HomePage() {
+  const { user, toast } = useSession();
+  const router = useRouter();
+  const [text, setText] = useState("");
+  const [disc, setDisc] = useState<Discover | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [mood, setMood] = useState<string | null>(null);
+  const [moodDishes, setMoodDishes] = useState<RecoDish[] | null>(null);
+  const [loadingMood, setLoadingMood] = useState(false);
+  const [err, setErr] = useState("");
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("tg_chat") || "null");
-      if (saved?.user === user?.id) {
-        setMessages(saved.messages.map((m: ChatMessage) => ({ ...m, streaming: false })));
-        setConvId(saved.convId);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, [user?.id]);
+    api.discover().then(setDisc).catch((e) => setErr(e instanceof ApiError ? e.message : "Could not load discovery"));
+    api.orders().then((r) => setOrders(r.orders.slice(0, 3))).catch(() => { });
+  }, []);
 
-  useEffect(() => {
-    if (!busy && messages.length) {
-      localStorage.setItem("tg_chat", JSON.stringify({ user: user?.id, convId, messages }));
-    }
-  }, [messages, convId, busy, user?.id]);
-
-  // G3: live order tracking inside the chat (polls the orders API every 4 s; not a push channel).
-  const lastStatus = useRef<string>("");
-  useEffect(() => {
-    if (!lastOrder) return;
-    lastStatus.current = "PLACED";
-    const t = setInterval(async () => {
-      try {
-        const o = (await api.orders()).orders.find((x) => x.order_id === lastOrder);
-        if (!o || o.status === lastStatus.current) return;
-        lastStatus.current = o.status;
-        const label = o.status.replaceAll("_", " ").toLowerCase();
-        setMessages((ms) => [
-          ...ms,
-          { id: uid(), role: "assistant", text: `?? Order **${o.order_id}** is now **${label}**.`, tools: [] },
-        ]);
-        if (o.status === "DELIVERED" || o.status === "CANCELLED") {
-          clearInterval(t);
-          setLastOrder(null);
-        }
-      } catch {
-        /* transient */
-      }
-    }, 4000);
-    return () => clearInterval(t);
-  }, [lastOrder]);
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, preview]);
-
-  const patchAssistant = (id: string, fn: (m: ChatMessage) => ChatMessage) =>
-    setMessages((ms) => ms.map((m) => (m.id === id ? fn(m) : m)));
-
-  const send = useCallback(
-    async (text: string) => {
-      const msg = text.trim();
-      if (!msg || busy) return;
-      setInput("");
-      setPreview(null);
-      setBusy(true);
-      const aId = uid();
-      setMessages((ms) => [
-        ...ms,
-        { id: uid(), role: "user", text: msg, tools: [] },
-        { id: aId, role: "assistant", text: "", tools: [], streaming: true },
-      ]);
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
-      try {
-        await streamChat(
-          msg,
-          convId,
-          (e) => {
-            if (e.type === "conversation") setConvId(e.conversation_id);
-            else if (e.type === "text") patchAssistant(aId, (m) => ({ ...m, text: m.text + e.delta }));
-            else if (e.type === "tool_call") {
-              const t: ToolCall = { id: e.id, name: e.name, args: e.args, status: "running" };
-              patchAssistant(aId, (m) => ({ ...m, tools: [...m.tools, t] }));
-            } else if (e.type === "tool_result") {
-              patchAssistant(aId, (m) => ({
-                ...m,
-                tools: m.tools.map((t) =>
-                  t.id === e.id ? { ...t, status: e.ok ? "ok" : "error", result: e.result, ms: e.ms } : t
-                ),
-              }));
-              if (["add_to_cart", "place_order", "cancel_order"].includes(e.name)) refreshCart();
-              if (e.name === "preview_order" && e.ok) setPreview(e.result);
-              if (e.name === "place_order" && e.ok) {
-                setPreview(null);
-                setLastOrder(e.result.order_id);
-                toast(`Order ${e.result.order_id} placed`);
-              }
-            } else if (e.type === "error") {
-              patchAssistant(aId, (m) => ({ ...m, text: m.text || e.message }));
-            }
-          },
-          ctrl.signal
-        );
-      } catch (err) {
-        if ((err as Error).name !== "AbortError") {
-          patchAssistant(aId, (m) => ({
-            ...m,
-            text: err instanceof ApiError ? err.message : "Could not reach Genie. Check your connection.",
-          }));
-        }
-      } finally {
-        patchAssistant(aId, (m) => ({ ...m, streaming: false }));
-        setBusy(false);
-        refreshCart();
-      }
-    },
-    [busy, convId, refreshCart, toast]
-  );
-
-  function reset() {
-    abortRef.current?.abort();
-    setMessages([]);
-    setConvId(undefined);
-    setPreview(null);
-    localStorage.removeItem("tg_chat");
+  function ask(p: string) {
+    if (!p.trim()) return;
+    sessionStorage.setItem("tg_prefill", p.trim());
+    router.push("/chat");
   }
 
-  const first = user?.name?.split(" ")[0] ?? "";
+  async function pickMood(id: string) {
+    setMood(id);
+    setLoadingMood(true);
+    try {
+      setMoodDishes((await api.recommend({ mood: id, limit: 4 })).recommendations);
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not load picks", "err");
+    } finally {
+      setLoadingMood(false);
+    }
+  }
+
   return (
-    <div className="flex h-[calc(100vh-5rem)] flex-col lg:h-screen">
-      <header className="flex items-center justify-between px-5 pb-2 pt-5 sm:px-8">
-        <div>
-          <div className="flex items-center gap-2 font-display text-2xl font-extrabold">
-            <Sparkles size={20} className="text-ember" /> Genie
+    <div className="mx-auto max-w-5xl px-5 py-6 sm:px-8">
+      <section className="glass relative overflow-hidden rounded-[2rem] p-6 sm:p-9">
+        <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-ember/25 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 left-10 h-60 w-60 rounded-full bg-lime/10 blur-3xl" />
+        <div className="relative">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.2em] text-ember">
+            <Sparkles size={14} /> {greeting()}, {user?.name.split(" ")[0]}
           </div>
-          <div className="text-xs text-mute">Tools run live on the Twiggy MCP server. Nothing is ordered without your yes.</div>
-        </div>
-        {messages.length > 0 && (
-          <button onClick={reset} className="flex items-center gap-1.5 rounded-xl bg-white/8 px-3 py-2 text-xs font-semibold hover:bg-white/15">
-            <RotateCcw size={13} /> New chat
-          </button>
-        )}
-      </header>
-
-      <div className="scroll-thin flex-1 overflow-y-auto px-5 sm:px-8">
-        {messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-2xl flex-col justify-center pb-10">
-            <p className="font-display text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl">
-              Namaste {first}.<br />
-              <span className="bg-gradient-to-r from-ember to-lime bg-clip-text text-transparent">What are you craving?</span>
-            </p>
-            <p className="mt-3 text-mute">
-              Tell me taste, budget, time and anything you avoid. I search real menus, respect your{" "}
-              <b className="text-cream">{user?.profile.diet}</b> diet
-              {user && user.profile.allergens.length > 0 && (
-                <>
-                  {" "}
-                  and <b className="text-cream">{user.profile.allergens.join(", ")}</b> allergy
-                </>
-              )}
-              , and show a preview before anything is ordered.
-            </p>
-            <div className="mt-6 grid gap-2.5 sm:grid-cols-2">
-              {SUGGESTIONS.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => send(s)}
-                  className="glass rise rounded-2xl p-4 text-left text-sm leading-snug transition hover:-translate-y-0.5 hover:border-ember/50"
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="mx-auto max-w-3xl space-y-6 py-4">
-            {messages.map((m) => (
-              <div key={m.id} className={`rise flex ${m.role === "user" ? "justify-end" : ""}`}>
-                {m.role === "user" ? (
-                  <div className="max-w-[85%] rounded-3xl rounded-br-lg bg-gradient-to-br from-ember to-[#ff5a14] px-4 py-3 text-sm font-medium text-[#1a0d03]">
-                    {m.text}
-                  </div>
-                ) : (
-                  <div className="w-full max-w-[95%]">
-                    <ToolTrace tools={m.tools} />
-                    {m.tools
-                      .filter((t) => t.name === "search_restaurants" && t.status === "ok" && t.result?.restaurants?.length)
-                      .slice(-1)
-                      .map((t) => (
-                        <div key={t.id} className="scroll-thin -mx-1 mb-3 flex gap-3 overflow-x-auto px-1 pb-2">
-                          {t.result.restaurants.slice(0, 4).map((r: any) => (
-                            <div key={r.id} className="w-72 shrink-0">
-                              <RestaurantCard r={r} compact />
-                            </div>
-                          ))}
-                        </div>
-                      ))}
-                    {m.text ? (
-                      <div className="glass rounded-3xl rounded-tl-lg px-4 py-3 text-sm text-cream/95">
-                        <RichText text={m.text} />
-                      </div>
-                    ) : (
-                      m.streaming && (
-                        <div className="flex gap-1.5 px-2 py-3">
-                          <span className="dot" />
-                          <span className="dot" />
-                          <span className="dot" />
-                        </div>
-                      )
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-            {lastOrder && !busy && (
-              <div className="rise glass flex items-center gap-3 rounded-2xl border-lime/30 p-4 text-sm">
-                <PackageCheck className="text-lime" />
-                <div className="flex-1">
-                  Order <b>{lastOrder}</b> is on its way through the kitchen.
-                </div>
-                <Link href="/orders" className="btn-lime rounded-xl px-3 py-1.5 text-xs">
-                  Track
-                </Link>
-              </div>
-            )}
-            {preview && !busy && (
-              <div className="rise flex justify-center">
-                <button onClick={() => setPreview({ ...preview })} className="btn-ember rounded-2xl px-5 py-2.5 text-sm" id="open-preview">
-                  Review order · ₹{preview.total}
-                </button>
-              </div>
-            )}
-            <div ref={endRef} />
-          </div>
-        )}
-      </div>
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(input);
-        }}
-        className="mx-auto w-full max-w-3xl px-5 pb-5 pt-2 sm:px-8"
-      >
-        <div className="glass flex items-end gap-2 rounded-3xl p-2 focus-within:border-ember/60">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                send(input);
-              }
+          <h1 className="mt-2 font-display text-4xl font-extrabold leading-[1.05] tracking-tight sm:text-5xl">
+            What are you <span className="bg-gradient-to-r from-ember to-lime bg-clip-text text-transparent">craving?</span>
+          </h1>
+          <p className="mt-2 max-w-xl text-sm text-mute">
+            Tell Genie taste, budget and time, in English or Hinglish. It respects your <b className="text-cream">{user?.profile.diet}</b> diet
+            {user && user.profile.allergens.length > 0 ? ` and ${user.profile.allergens.join(", ")} allergy` : ""} and never orders without your yes.
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              ask(text);
             }}
-            rows={1}
-            maxLength={2000}
-            placeholder="Try: “veg biryani under ₹300, mild, within 40 min”, or in Hinglish"
-            className="max-h-32 min-h-[44px] flex-1 resize-none bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-mute"
-            aria-label="Message Genie"
-          />
-          <button disabled={busy || !input.trim()} className="btn-ember grid h-11 w-11 place-items-center rounded-2xl" aria-label="Send">
-            <ArrowUp size={18} />
-          </button>
+            className="glass mt-5 flex items-center gap-2 rounded-3xl p-2 focus-within:border-ember/60"
+          >
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              maxLength={2000}
+              placeholder="Try: “spicy veg under ₹300, within 30 min, no peanuts”"
+              className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-mute"
+              aria-label="Ask Genie"
+            />
+            <button disabled={!text.trim()} className="btn-ember grid h-11 w-11 place-items-center rounded-2xl" aria-label="Ask Genie">
+              <ArrowUp size={18} />
+            </button>
+          </form>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {PROMPTS.map((p) => (
+              <button key={p} onClick={() => ask(p)} className="rounded-full border border-line bg-white/5 px-3 py-1.5 text-left text-xs text-cream/90 transition hover:border-ember/50 hover:bg-white/10">
+                {p.length > 62 ? p.slice(0, 60) + "…" : p}
+              </button>
+            ))}
+          </div>
         </div>
-      </form>
+      </section>
 
-      {preview && !busy && (
-        <PreviewModal
-          preview={preview}
-          onClose={() => setPreview(null)}
-          onConfirm={() =>
-            send(
-              preview.requires_high_value_ack
-                ? `Yes, confirm the order. I understand the total ₹${preview.total} is above ₹${preview.high_value_threshold}.`
-                : "Yes, confirm the order."
-            )
-          }
-        />
+      <section className="mt-8">
+        <h2 className="font-display text-xl font-extrabold">Pick a mood</h2>
+        <div className="mt-3 flex flex-wrap gap-2.5">
+          {MOODS.map((m) => (
+            <button
+              key={m.id}
+              onClick={() => pickMood(m.id)}
+              aria-pressed={mood === m.id}
+              className={`flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-sm font-semibold transition hover:-translate-y-0.5 ${mood === m.id ? "border-lime bg-lime/10 text-lime" : "border-line bg-white/5"}`}
+            >
+              <span aria-hidden>{m.emoji}</span> {m.label}
+            </button>
+          ))}
+        </div>
+        {mood && (
+          <div className="mt-4 space-y-2" aria-live="polite">
+            {loadingMood ? (
+              <div className="flex gap-1.5 py-4"><span className="dot" /><span className="dot" /><span className="dot" /></div>
+            ) : moodDishes && moodDishes.length > 0 ? (
+              moodDishes.map((d) => (
+                <div key={d.id}>
+                  <div className="mb-1 pl-1 text-[11px] text-mute">{d.restaurant.name} · {d.restaurant.cuisine}</div>
+                  <DishRow dish={d} restaurantName={d.restaurant.name} />
+                </div>
+              ))
+            ) : (
+              <p className="text-sm text-mute">No safe dishes match this mood in your city right now.</p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {err && <p role="alert" className="mt-6 text-sm text-red-300">{err}</p>}
+
+      {orders.length > 0 && (
+        <section className="mt-8">
+          <div className="flex items-baseline justify-between">
+            <h2 className="font-display text-xl font-extrabold">Recent orders</h2>
+            <Link href="/orders" className="text-xs text-ember">See all</Link>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            {orders.map((o) => (
+              <Link key={o.order_id} href="/orders" className="glass rounded-2xl p-4 transition hover:-translate-y-0.5">
+                <div className="font-semibold">{o.restaurant.name}</div>
+                <div className="mt-0.5 text-xs text-mute">{o.items.map((i) => `${i.quantity}× ${i.name}`).join(", ").slice(0, 60)}</div>
+                <div className="mt-2 flex items-center justify-between text-xs">
+                  <span className="rounded-full bg-lime/15 px-2 py-0.5 font-semibold text-lime">{o.status.replaceAll("_", " ")}</span>
+                  <span className="flex items-center gap-1 text-mute"><Clock size={11} /> ₹{o.total}</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
       )}
+
+      <section className="mt-8">
+        <div className="flex items-baseline justify-between">
+          <h2 className="font-display text-xl font-extrabold">{disc?.trending_basis === "orders_last_7_days" ? "Trending dishes" : "Top-rated picks for you"}</h2>
+          <span className="text-[11px] text-mute">
+            {disc?.trending_basis === "orders_last_7_days" ? "Most ordered by real users in the last 7 days" : "Ranked by rating, safe for your profile"}
+          </span>
+        </div>
+        <div className="mt-3 grid gap-2.5 md:grid-cols-2">
+          {disc ? (
+            disc.trending_dishes.map((d) => (
+              <div key={d.id}>
+                <div className="mb-1 pl-1 text-[11px] text-mute">{d.restaurant.name}</div>
+                <DishRow dish={d} restaurantName={d.restaurant.name} />
+              </div>
+            ))
+          ) : (
+            <div className="flex gap-1.5 py-4"><span className="dot" /><span className="dot" /><span className="dot" /></div>
+          )}
+        </div>
+      </section>
+
+      <section className="mt-8">
+        <div className="flex items-baseline justify-between">
+          <h2 className="font-display text-xl font-extrabold">Popular in {user?.profile.city}</h2>
+          <Link href="/explore" className="text-xs text-ember">Explore all</Link>
+        </div>
+        <div className="mt-3 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+          {disc?.popular_restaurants.slice(0, 3).map((r) => <RestaurantCard key={r.id} r={r} compact />)}
+        </div>
+      </section>
     </div>
   );
 }
-

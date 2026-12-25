@@ -1,10 +1,13 @@
-import crypto from "node:crypto";
 import { config } from "../config";
 import { AppError } from "../lib/errors";
+import { cartFingerprint } from "../lib/fingerprint";
 import { etaMinutes, haversineKm } from "../lib/geo";
 import { Cart, Dish, Restaurant } from "../models";
 import { publicRestaurant } from "./catalog";
 import { assertDishAllowed, assertWithinBudget, effectiveBudget } from "./guardrails";
+import { evaluateSafety } from "./safeorder";
+
+export { cartFingerprint };
 
 export const MAX_LINE_QTY = 25;
 
@@ -77,8 +80,14 @@ export async function hydrateCart(user: any, requestLimit?: number | null) {
 export type HydratedCart = Awaited<ReturnType<typeof hydrateCart>>;
 export const publicCart = ({ _dishes, _restaurantDoc, ...c }: HydratedCart) => c;
 
+/** Cart as shown to clients: totals plus the SafeOrder validation report. */
+export async function cartWithSafety(user: any) {
+  const h = await hydrateCart(user);
+  return { ...publicCart(h), safety: await evaluateSafety(user, h as any) };
+}
+
 export async function viewCart(user: any) {
-  return publicCart(await hydrateCart(user));
+  return cartWithSafety(user);
 }
 
 export interface AddInput {
@@ -104,7 +113,7 @@ export async function addToCart(user: any, input: AddInput) {
     cart.items = cart.items.filter((i: any) => i.dishId !== input.dish_id);
     if (!cart.items.length) cart.restaurantId = null;
     await cart.save();
-    return publicCart(await hydrateCart(user));
+    return cartWithSafety(user);
   }
   if (newQty > MAX_LINE_QTY) {
     throw new AppError("QUANTITY_LIMIT", `Maximum ${MAX_LINE_QTY} of one dish per order`, 422);
@@ -142,7 +151,7 @@ export async function addToCart(user: any, input: AddInput) {
   const prospective = await priceOf(cart.items);
   assertWithinBudget(prospective + config.deliveryFee, effectiveBudget(user.profile));
   await cart.save();
-  return publicCart(await hydrateCart(user));
+  return cartWithSafety(user);
 }
 
 async function priceOf(items: { dishId: string; quantity: number }[]) {
@@ -155,11 +164,4 @@ export async function clearCart(user: any) {
   await Cart.updateOne({ userId: user._id }, { $set: { items: [], restaurantId: null } });
 }
 
-export function cartFingerprint(c: HydratedCart): string {
-  const body = JSON.stringify({
-    r: c.restaurant?.id,
-    i: c.items.map((i) => [i.dish_id, i.quantity, i.unit_price]).sort(),
-    t: c.total,
-  });
-  return crypto.createHash("sha256").update(body).digest("hex");
-}
+

@@ -1,5 +1,5 @@
 "use client";
-import { Clock, Flame, MapPin, Plus, Star } from "lucide-react";
+import { Clock, Flame, Heart, MapPin, Plus, Star } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { cuisineImage } from "@/lib/images";
@@ -62,7 +62,30 @@ export function AddDishButton({ dish, restaurantName }: { dish: Dish; restaurant
   );
 }
 
-export function DishRow({ dish, restaurantName }: { dish: Dish; restaurantName?: string }) {
+export function FavButton({ dishId }: { dishId: string }) {
+  const { favs, setFav, toast } = useSession();
+  const [busy, setBusy] = useState(false);
+  const on = favs.has(dishId);
+  async function toggle() {
+    setBusy(true);
+    try {
+      await api.favourite(dishId, !on);
+      setFav(dishId, !on);
+      toast(!on ? "Saved to favourites" : "Removed from favourites");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Could not save", "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button onClick={toggle} disabled={busy} aria-label={on ? "Remove favourite" : "Save favourite"} aria-pressed={on} className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-white/8 transition hover:bg-white/15">
+      <Heart size={15} className={on ? "fill-ember text-ember" : "text-mute"} />
+    </button>
+  );
+}
+
+export function DishRow({ dish, restaurantName, compact }: { dish: Dish; restaurantName?: string; compact?: boolean }) {
   return (
     <div className="flex items-center gap-3 rounded-2xl bg-white/[0.04] p-3 transition hover:bg-white/[0.07]">
       <VegMark type={dish.veg_type} />
@@ -78,6 +101,15 @@ export function DishRow({ dish, restaurantName }: { dish: Dish; restaurantName?:
           </span>
           {dish.allergens.length > 0 && <span>Contains {dish.allergens.join(", ")}</span>}
         </div>
+        {!compact && dish.why && dish.why.length > 0 && (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {dish.why.map((w) => (
+              <span key={w} className="rounded-full bg-lime/10 px-2 py-0.5 text-[10px] text-lime">
+                {w}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
       <div className="font-display text-base font-extrabold tabular-nums">₹{dish.price}</div>
       <AddDishButton dish={dish} restaurantName={restaurantName} />
@@ -129,7 +161,7 @@ export function RestaurantCard({
         {s.matching_dishes && s.matching_dishes.length > 0 && (
           <div className="mt-3 space-y-2">
             {s.matching_dishes.slice(0, compact ? 2 : 3).map((d) => (
-              <DishRow key={d.id} dish={d} restaurantName={r.name} />
+              <DishRow key={d.id} dish={d} restaurantName={r.name} compact={compact} />
             ))}
           </div>
         )}
@@ -142,3 +174,5 @@ export function RestaurantCard({
     </article>
   );
 }
+
+

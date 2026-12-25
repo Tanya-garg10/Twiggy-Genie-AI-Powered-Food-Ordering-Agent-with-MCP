@@ -15,5 +15,7 @@ services:
         value: gemini-2.5-flash
       - key: CORS_ORIGINS
         sync: false # e.g. https://your-frontend.vercel.app
+      - key: DEMO_USER
+        value: "false" # public demo password: keep off in real deployments
       - key: ALLOW_MEMORY_DB
         value: "false"

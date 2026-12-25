@@ -3,6 +3,7 @@ import { z, ZodRawShape, ZodTypeAny } from "zod";
 import { AppError, toErrorBody } from "../lib/errors";
 import { addToCart, viewCart } from "../services/cart";
 import { getMenu, searchRestaurants } from "../services/catalog";
+import { logToolCall } from "../services/toolLog";
 import { cancelOrder, placeOrder, previewOrder, trackOrder } from "../services/orders";
 import { cartOut, menuOut, orderOut, previewOut, searchOut } from "./schemas";
 
@@ -28,14 +29,26 @@ export function buildMcpServer(user: any): McpServer {
         annotations: { readOnlyHint: !!meta.readOnly, openWorldHint: false },
       },
       (async (args: any) => {
+        const t0 = Date.now();
         try {
           const raw = await handler(args);
           // Output validation: parse() both checks and strips undeclared fields.
           const result = meta.output.parse(raw);
+          void logToolCall({ userId: user._id, tool: name, args, ok: true, result, ms: Date.now() - t0 });
           return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
         } catch (e) {
           if (!(e instanceof AppError)) console.error(`[mcp:${name}]`, e);
-          return { isError: true, content: [{ type: "text", text: JSON.stringify(toErrorBody(e)) }] };
+          const body = toErrorBody(e);
+          void logToolCall({
+            userId: user._id,
+            tool: name,
+            args,
+            ok: false,
+            errorCode: body.error.code,
+            result: body,
+            ms: Date.now() - t0,
+          });
+          return { isError: true, content: [{ type: "text", text: JSON.stringify(body) }] };
         }
       }) as any
     );
@@ -61,7 +74,9 @@ export function buildMcpServer(user: any): McpServer {
         max_eta_minutes: z.number().positive().optional().describe("Max delivery ETA in minutes"),
         min_spice: z.number().int().min(0).max(5).optional().describe("Use 3-4 for 'spicy'"),
         max_spice: z.number().int().min(0).max(5).optional().describe("Use 0-2 for 'mild' or 'less spicy' (0 = not spicy)"),
-        sort_by: z.enum(["relevance", "rating", "eta", "price"]).optional(),
+        sort_by: z.enum(["relevance", "rating", "eta", "price", "recommended"]).optional().describe("recommended = personalised ranking using the user's spice/cuisine preferences and order history"),
+        mood: z.enum(["comfort", "healthy", "celebration", "late_night", "quick"]).optional().describe("Mood-based ranking"),
+        similar_to: z.string().max(20).optional().describe("A dish id: returns substitutes similar to it (same restaurant first). Use when a dish is unavailable or the user wants a swap, e.g. less spicy"),
         veg: z.boolean().optional().describe("true = only vegetarian dishes (can only narrow the user diet, never widen it)"),
         include_closed: z.boolean().optional(),
         limit: z.number().int().min(1).max(20).optional(),
@@ -121,6 +136,8 @@ export function buildMcpServer(user: any): McpServer {
         "Validate the cart and produce an order preview with a unique confirmation_id that expires in minutes. ALWAYS show the preview to the user and wait for their explicit confirmation before place_order. Does not place an order.",
       input: {
         max_total: z.number().positive().optional().describe("Optional tighter spending limit from the user's request"),
+        max_eta_minutes: z.number().positive().optional().describe("Optional delivery time limit from the user's request; the preview fails if the ETA is higher"),
+        allow_duplicate: z.boolean().optional().describe("Only set when the user explicitly wants a second identical order right after one was placed"),
       },
       output: previewOut,
     },
@@ -167,5 +184,8 @@ export function buildMcpServer(user: any): McpServer {
 
   return server;
 }
+
+
+
 
 

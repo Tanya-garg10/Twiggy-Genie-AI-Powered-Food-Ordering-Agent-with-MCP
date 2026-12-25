@@ -1,9 +1,10 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Logo } from "@/components/Sidebar";
 import { api, ApiError, setToken } from "@/lib/api";
 import { cuisineImage } from "@/lib/images";
+import type { Persona } from "@/lib/types";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 
@@ -16,6 +17,25 @@ export default function LoginPage() {
   const [city, setCity] = useState("Bengaluru");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [demoBusy, setDemoBusy] = useState<string | null>(null);
+  useEffect(() => {
+    api.personas().then((r) => r.enabled && setPersonas(r.personas)).catch(() => {});
+  }, []);
+
+  async function tryDemo(id: string) {
+    setErr("");
+    setDemoBusy(id);
+    try {
+      const r = await api.demoSession(id);
+      setToken(r.token);
+      sessionStorage.setItem("tg_prompts", JSON.stringify(r.sample_prompts));
+      router.replace("/genie");
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Cannot reach the server");
+      setDemoBusy(null);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -57,7 +77,23 @@ export default function LoginPage() {
         </div>
       </section>
       <section className="flex items-center justify-center p-6">
-        <form onSubmit={submit} className="glass rise w-full max-w-md space-y-4 rounded-3xl p-8">
+        <div className="w-full max-w-md space-y-4">
+        {personas.length > 0 && (
+          <div className="glass rise rounded-3xl border-lime/30 p-6">
+            <div className="text-xs font-bold uppercase tracking-[0.18em] text-lime">For judges</div>
+            <h2 className="mt-1 font-display text-2xl font-extrabold">Try Genie demo</h2>
+            <p className="mt-1 text-xs text-mute">No sign-up. You get a fresh, isolated account with a real profile. Orders still need preview and your confirmation, and the account is deleted automatically.</p>
+            <div className="mt-3 space-y-2">
+              {personas.map((p) => (
+                <button key={p.id} disabled={!!demoBusy} onClick={() => tryDemo(p.id)} className="flex w-full items-center justify-between rounded-2xl border border-line bg-white/5 px-4 py-3 text-left text-sm transition hover:border-lime/60 hover:bg-white/10">
+                  <span><b>{p.label}</b><br /><span className="text-xs text-mute">{p.profile.diet}{p.profile.allergens.length ? `, avoids ${p.profile.allergens.join("/")}` : ""} · budget ₹{p.profile.budget}</span></span>
+                  <span className="shrink-0 whitespace-nowrap pl-2 text-lime">{demoBusy === p.id ? "…" : "Start →"}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <form onSubmit={submit} className="glass rise w-full space-y-4 rounded-3xl p-8">
           <Logo />
           <h1 className="pt-3 font-display text-3xl font-extrabold">{mode === "login" ? "Welcome back" : "Create your account"}</h1>
           {mode === "register" && (
@@ -98,7 +134,9 @@ export default function LoginPage() {
             {mode === "login" ? "New here? Create an account" : "Have an account? Sign in"}
           </button>
         </form>
+        </div>
       </section>
     </div>
   );
 }
+

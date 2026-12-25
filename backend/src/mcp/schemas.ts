@@ -26,6 +26,7 @@ export const dishOut = z.object({
   prep_minutes: z.number(),
   rating: z.number(),
   eta_minutes: z.number(),
+  why: z.array(z.string()).optional().describe("Real reasons this dish ranks well for this user"),
 });
 
 export const searchOut = z.object({
@@ -57,6 +58,19 @@ export const cartItemOut = z.object({
   spice_level: z.number(),
 });
 
+export const safetyOut = z.object({
+  ok: z.boolean(),
+  checks: z.array(
+    z.object({
+      id: z.string(),
+      label: z.string(),
+      status: z.enum(["pass", "fail", "warn", "pending"]),
+      detail: z.string(),
+    })
+  ),
+  rejected_items: z.array(z.object({ dish_id: z.string(), name: z.string(), code: z.string(), reason: z.string() })),
+});
+
 export const cartOut = z.object({
   restaurant: restaurantOut.nullable(),
   items: z.array(cartItemOut),
@@ -68,6 +82,7 @@ export const cartOut = z.object({
   distance_km: z.number().optional(),
   budget: z.number().nullable(),
   budget_remaining: z.number().nullable(),
+  safety: safetyOut.optional(),
 });
 
 export const previewOut = z.object({
@@ -84,6 +99,7 @@ export const previewOut = z.object({
   budget: z.number().nullable(),
   requires_high_value_ack: z.boolean(),
   high_value_threshold: z.number(),
+  safety: safetyOut.optional(),
   note: z.string(),
 });
 
@@ -102,4 +118,6 @@ export const orderOut = z.object({
   history: z.array(z.object({ status: z.string(), at: z.string() })),
   can_cancel: z.boolean(),
 });
+
+
 

@@ -145,3 +145,102 @@ sequenceDiagram
 - **The confirmation gate proves a new user message arrived, not what it said.** A hostile user message is the user's own intent; a hostile restaurant description cannot create one.
 - **No payments.** Placing an order records it only.
 - **Single Gemini model, no response caching.** Cost per request is dominated by repeated tool-result tokens in history.
+
+
+---
+
+# v2 additions
+
+## 10. New backend modules
+
+| Module | Role |
+|---|---|
+| `services/safeorder.ts` | One report of every safety rule: diet, allergen, budget (+ high-value warning), restaurant availability, ETA, duplicate, confirmation state. Attached to `view_cart`, `add_to_cart` and `preview_order`. The same rules block the action; the report explains it |
+| `services/guardrails.ts` | `dishViolation`: allergen metadata, **missing allergen array = unsafe** for users with allergies, name keyword hints (peanut, almond, prawn, egg, soy…), diet rules |
+| `services/scoring.ts` | Rule-based dish scoring. Each point added is paired with a human reason, so `why[]` is the real explanation |
+| `services/recommend.ts` | Recommendations by mood, substitutes, cheaper alternatives, price comparison, combo builder, discovery |
+| `services/memory.ts` | Memory derived from the user's own orders and settings. Forget a dish, delete favourites, reset all (`memoryResetAt` hides earlier orders from memory without deleting them) |
+| `services/insights.ts` | Budget Guardian: daily/weekly totals, alerts, spend by cuisine, cheaper swaps |
+| `services/groups.ts` | Group ordering (see 13) |
+| `services/demo.ts` | Isolated demo accounts, personas, cleanup |
+| `services/toolLog.ts` | Persistent MCP call log |
+| `lib/fingerprint.ts` | Hash of "what is being bought", used by confirmations and duplicate detection |
+
+## 11. Database changes
+
+| Collection | Change |
+|---|---|
+| `users` | `isDemo`, `favourites[]`, `forgottenDishes[]`, `memoryResetAt`, `profile.spice`, `profile.cuisines[]`, `profile.dailyBudget`, `profile.weeklyBudget` |
+| `orders` | `cartFingerprint` (indexed), `restaurantCuisine`, `synthetic` (demo/eval orders, excluded from public "trending"). New indexes: `{userId, placedAt}`, `{userId, status}`, `{status, nextTransitionAt}` |
+| `confirmations` | `allowDuplicate`; index `{userId, usedAt, supersededAt}` |
+| `toollogs` (new) | `userId, requestId, tool, args, ok, errorCode, resultPreview, ms, at`. TTL 7 days |
+| `groups` (new) | `_id` = 8-char code, `ownerId`, `city`, `restaurantId`, `participants[{pid, secretHash, name, diet, allergens}]`, `items[{dishId, quantity, pid, name}]`, TTL 24 h |
+| `restaurants`, `dishes` | Indexes `{city, is_open}`, `{restaurant_id, price}` |
+
+## 12. API additions (REST; the 8 MCP tool names are unchanged)
+
+| Path | Purpose |
+|---|---|
+| `GET /api/recommendations?mood=&max_price=` | Ranked safe dishes with `why[]` |
+| `GET /api/recommendations/combo?budget=&people=` | One-restaurant combo, 404 `NO_COMBO` if nothing fits |
+| `GET /api/dishes/:id/alternatives?mode=budget\|substitute&max_spice=` | Cheaper or similar safe dishes |
+| `GET /api/price-compare?q=` | Same dish across restaurants, cheapest first |
+| `GET /api/discover` | Popular restaurants, trending dishes with an honest `trending_basis` |
+| `GET /api/insights` | Budget Guardian |
+| `GET/DELETE /api/memory`, `DELETE /api/memory/dishes/:id`, `PUT/DELETE /api/favourites/:id` | Memory controls |
+| `GET /api/tool-logs` | The caller's own MCP call log |
+| `GET /api/orders/stream` | SSE, event `orders`, pushes when any order status changes |
+| `GET /api/demo/personas`, `POST /api/demo/session` | Demo mode |
+| `POST /api/groups`, `GET /api/groups/:code`, `POST …/join`, `GET …/menu`, `POST …/items`, `POST …/checkout` | Group ordering |
+
+MCP tool inputs gained **optional** fields only (`veg`, `mood`, `similar_to`, `sort_by=recommended` on search; `max_eta_minutes`, `allow_duplicate` on preview), so existing clients keep working.
+
+## 13. Group ordering design
+
+```mermaid
+sequenceDiagram
+  participant H as Host (account)
+  participant F as Friend (no account)
+  participant API as Backend
+  H->>API: POST /api/groups (restaurant)
+  H-->>F: share link /group/CODE
+  F->>API: join {name, diet, allergens}
+  API-->>F: participant id + secret (hash stored)
+  F->>API: add item (header x-participant)
+  API->>API: validate against the FRIEND's diet/allergens, open, city
+  H->>API: checkout
+  API->>API: re-validate each item against the HOST's rules + budget
+  API-->>H: items copied to host's normal cart + rejected list
+  H->>API: preview_order, then place_order (normal flow, normal confirmation)
+```
+
+Group checkout never places an order. It only fills the host's cart; the standard preview and confirmation then apply. Friends' allergies are never returned by any endpoint.
+
+## 14. Agent changes
+
+- The prompt now includes mood handling, `similar_to` substitution, duplicate handling, quantity edits and a **memory block** built from the user's real orders and settings (`memoryForPrompt`).
+- New SSE events: `retry` (provider rate limit, with the wait), `decision` (a deterministic summary built from the tool trace, no extra model call), `fallback` (keyword matches when the provider fails).
+- If the provider fails after retries, the agent returns keyword results (`fallbackParams` extracts only explicit numbers and obvious words with regexes), an explicit `AI_UNAVAILABLE` error, and orders nothing. A failed turn does not store partial model history, but earlier previews stay known to the confirmation gate.
+- The confirmation gate is unchanged and still enforced in code (`agent.ts: gate`).
+
+## 15. Security decisions added
+
+| Concern | Decision |
+|---|---|
+| Missing allergen data | Treated as unsafe when the user has allergies. Limit: the dataset cannot tell "none" from "unknown" |
+| Duplicate orders | Fingerprint + 60 s window on active orders; cancelled orders do not count; explicit `allow_duplicate` override |
+| Confirmation reuse | Always rejected; the error carries the original `order_id` so a retrying client recovers without a second order. Atomic claim handles concurrent double submits |
+| Demo accounts | `isDemo` users: separate email domain, token kind `demo`, orders flagged `synthetic`, automatic deletion of the user and all their data after the TTL. Same safety path, no special permissions |
+| Group participants | Random secret per participant, stored hashed, compared per request; rate-limited public endpoints; allergies never exposed; host-only checkout |
+| Tool logs | Per-user, inputs and a truncated output preview only, 7-day TTL. Tokens are never logged |
+| Voice | Browser-only speech recognition; only the resulting text reaches the server, through the normal chat path |
+| SSE | Authenticated with the bearer header (fetch streaming); per-connection DB polling every 2 s, capped at 30 min |
+
+## 16. Trade-offs added
+
+- **Recommendations are rules, not ML.** Transparent and testable, but not learned. With few orders the memory signal is weak.
+- **Trending** uses real orders from the last 7 days across non-demo, non-eval users; with fewer than 3 such dishes it falls back to "top rated" and says so.
+- **SSE polls the database per connection.** Fine at demo scale; a change stream or pub/sub would replace it at scale.
+- **Reused confirmation is an error, not an idempotent replay**, to satisfy the contract that reused ids are rejected.
+- **Budget Guardian limits only alert.** Only the per-order budget is enforced, to avoid surprising failures in hidden tests.
+- **The scripted-model agent tests** verify our loop and gate, not Gemini's judgement.

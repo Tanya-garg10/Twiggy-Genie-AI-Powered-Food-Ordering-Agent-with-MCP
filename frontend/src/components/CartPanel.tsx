@@ -3,6 +3,8 @@ import { Clock, Minus, Plus, ShoppingBag, Wallet, X } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { useSession } from "@/lib/session";
+import Link from "next/link";
+import { SafeOrderPanel } from "./SafeOrderPanel";
 
 export function CartContent() {
   const { cart, refreshCart, toast } = useSession();
@@ -96,9 +98,10 @@ export function CartContent() {
           )}
         </div>
       </div>
-      <p className="mt-3 text-[11px] leading-snug text-mute">
-        Orders are placed from the Genie chat after you review a preview and confirm.
-      </p>
+      <div className="mt-3"><SafeOrderPanel safety={cart.safety} compact /></div>
+      <Link href="/cart" className="btn-ember mt-3 block rounded-2xl py-2.5 text-center text-sm">
+        Review &amp; order
+      </Link>
     </div>
   );
 }
@@ -112,13 +115,14 @@ const Row = ({ k, v }: { k: string; v: string }) => (
 
 export function CartPanel() {
   return (
-    <aside className="glass sticky top-0 hidden h-screen w-[22rem] shrink-0 flex-col border-y-0 border-r-0 p-5 xl:flex">
+    <aside className="glass sticky top-0 hidden h-[calc(100vh-var(--banner,0px))] w-[22rem] shrink-0 flex-col border-y-0 border-r-0 p-5 xl:flex">
       <div className="mb-4 flex items-center gap-2 font-display text-xl font-extrabold">
         <ShoppingBag size={20} className="text-ember" /> Live cart
       </div>
-      <div className="min-h-0 flex-1">
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <CartContent />
       </div>
     </aside>
   );
 }
+

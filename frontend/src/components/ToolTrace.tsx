@@ -36,14 +36,19 @@ function summarize(t: ToolCall): string {
   return "done";
 }
 
-export function ToolTrace({ tools }: { tools: ToolCall[] }) {
+export function ToolTrace({ tools, decision, retry }: { tools: ToolCall[]; decision?: string[]; retry?: string }) {
   const [open, setOpen] = useState<string | null>(null);
-  if (!tools.length) return null;
+  if (!tools.length && !retry) return null;
   return (
     <div className="mb-3 rounded-2xl border border-line bg-black/25 p-2.5" aria-label="MCP tool-call trace">
       <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[10px] font-bold uppercase tracking-[0.16em] text-mute">
         <Wrench size={11} /> MCP tool calls
       </div>
+      {retry && (
+        <div role="status" className="mb-1.5 flex items-center gap-2 rounded-xl bg-amber-300/10 px-2.5 py-1.5 text-xs text-amber-200">
+          <Loader2 size={13} className="animate-spin" /> {retry}
+        </div>
+      )}
       <ul className="space-y-1">
         {tools.map((t) => {
           const blocked = t.status === "error";
@@ -79,6 +84,15 @@ export function ToolTrace({ tools }: { tools: ToolCall[] }) {
           );
         })}
       </ul>
+      {decision && decision.length > 0 && (
+        <div className="mt-2 rounded-xl bg-white/[0.04] p-2.5 text-xs">
+          <div className="mb-1 font-bold uppercase tracking-[0.14em] text-[10px] text-mute">Agent decision summary</div>
+          <ol className="list-decimal space-y-0.5 pl-4 text-cream/85">
+            {decision.map((d, i) => <li key={i}>{d}</li>)}
+          </ol>
+        </div>
+      )}
     </div>
   );
 }
+

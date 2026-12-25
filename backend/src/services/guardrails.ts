@@ -23,11 +23,34 @@ export interface DishLike {
 }
 
 export interface Violation {
-  code: "ALLERGEN_VIOLATION" | "DIET_VIOLATION";
+  code: "ALLERGEN_VIOLATION" | "DIET_VIOLATION" | "ALLERGEN_DATA_MISSING";
   message: string;
 }
 
+/** Name keywords that imply an allergen even if metadata forgot to tag it (defence in depth). */
+const NAME_HINTS: Record<string, RegExp> = {
+  peanut: /peanut|groundnut|moongphali/i,
+  tree_nut: /almond|cashew|walnut|pistachio|badam|kaju/i,
+  shellfish: /prawn|shrimp|crab|lobster/i,
+  egg: /\begg|omelette|omelet/i,
+  soy: /\bsoy|tofu/i,
+};
+
 export function dishViolation(profile: ProfileLike, dish: DishLike): Violation | null {
+  // Never assume "allergen-free" when allergen data is missing.
+  if (profile.allergens.length && !Array.isArray(dish.allergens)) {
+    return {
+      code: "ALLERGEN_DATA_MISSING",
+      message: `${dish.name} has no allergen data, so it cannot be confirmed safe for your allergies.`,
+    };
+  }
+  const hinted = profile.allergens.filter((a) => NAME_HINTS[a]?.test(dish.name) && !(dish.allergens || []).includes(a));
+  if (hinted.length) {
+    return {
+      code: "ALLERGEN_VIOLATION",
+      message: `${dish.name} looks like it contains ${hinted.join(", ")} (from its name), which is on your allergen list.`,
+    };
+  }
   const hit = (dish.allergens || []).filter((a) => profile.allergens.includes(a));
   if (hit.length) {
     return {
@@ -78,3 +101,4 @@ export function assertWithinBudget(total: number, budget: number | null) {
 }
 
 export const isHighValue = (total: number) => total > config.highValueThreshold;
+

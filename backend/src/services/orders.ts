@@ -4,6 +4,8 @@ import { AppError } from "../lib/errors";
 import { Confirmation, Order } from "../models";
 import { cartFingerprint, clearCart, hydrateCart } from "./cart";
 import { assertDishAllowed, assertWithinBudget, effectiveBudget, isHighValue } from "./guardrails";
+import { cleanupDemo } from "./demo";
+import { evaluateSafety, findDuplicateOrder } from "./safeorder";
 
 const FLOW = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] as const;
 const TERMINAL = new Set(["DELIVERED", "CANCELLED"]);
@@ -25,8 +27,30 @@ async function validateCartForOrder(user: any, requestLimit?: number | null) {
   return cart;
 }
 
-export async function previewOrder(user: any, opts: { max_total?: number } = {}) {
+export async function previewOrder(
+  user: any,
+  opts: { max_total?: number; max_eta_minutes?: number; allow_duplicate?: boolean } = {}
+) {
   const cart = await validateCartForOrder(user, opts.max_total);
+  if (opts.max_eta_minutes && (cart.eta_minutes ?? 0) > opts.max_eta_minutes) {
+    throw new AppError(
+      "ETA_EXCEEDED",
+      `Estimated delivery is ${cart.eta_minutes} min, above your ${opts.max_eta_minutes} min limit. Pick a faster dish or restaurant.`,
+      422,
+      { eta_minutes: cart.eta_minutes, limit: opts.max_eta_minutes }
+    );
+  }
+  const fp = cartFingerprint(cart);
+  const dup = await findDuplicateOrder(user._id, fp);
+  if (dup && !opts.allow_duplicate) {
+    throw new AppError(
+      "DUPLICATE_ORDER",
+      `An identical order (${dup._id}) was placed less than ${config.duplicateWindowSeconds}s ago and is still active. If you really want another one, preview again with allow_duplicate=true.`,
+      409,
+      { order_id: String(dup._id) }
+    );
+  }
+  const safety = await evaluateSafety(user, cart as any, { requestLimit: opts.max_total, maxEta: opts.max_eta_minutes });
   const now = new Date();
   // Only one live confirmation per user: a new preview supersedes older ones.
   await Confirmation.updateMany(
@@ -39,9 +63,10 @@ export async function previewOrder(user: any, opts: { max_total?: number } = {})
   await Confirmation.create({
     _id: id,
     userId: user._id,
-    cartFingerprint: cartFingerprint(cart),
+    cartFingerprint: fp,
     total: cart.total,
     highValue: high,
+    allowDuplicate: !!opts.allow_duplicate,
     expiresAt,
   });
   return {
@@ -58,6 +83,7 @@ export async function previewOrder(user: any, opts: { max_total?: number } = {})
     budget: cart.budget,
     requires_high_value_ack: high,
     high_value_threshold: config.highValueThreshold,
+    safety,
     note: high
       ? `Total is above ₹${config.highValueThreshold}. Ask the user to confirm a second time, then call place_order with high_value_ack=true.`
       : "Show this preview to the user and wait for explicit confirmation before calling place_order.",
@@ -74,7 +100,12 @@ export async function placeOrder(
   }
   const conf: any = await Confirmation.findOne({ _id: id, userId: user._id }).lean();
   if (!conf) throw new AppError("CONFIRMATION_INVALID", "Unknown confirmation_id", 422);
-  if (conf.usedAt) throw new AppError("CONFIRMATION_REUSED", "This confirmation_id was already used", 409);
+  if (conf.usedAt) {
+    // Never creates a second order. The error carries the original order id so a retrying client can recover.
+    throw new AppError("CONFIRMATION_REUSED", "This confirmation_id was already used", 409, {
+      ...(conf.orderId ? { order_id: conf.orderId } : {}),
+    });
+  }
   if (conf.supersededAt) {
     throw new AppError("CONFIRMATION_SUPERSEDED", "A newer preview replaced this confirmation_id", 409);
   }
@@ -109,6 +140,9 @@ export async function placeOrder(
       userId: user._id,
       restaurantId: cart.restaurant!.id,
       restaurantName: cart.restaurant!.name,
+      restaurantCuisine: cart.restaurant!.cuisine,
+      cartFingerprint: conf.cartFingerprint,
+      synthetic: !!(user.isDemo || user.isEval),
       items: cart.items.map((i) => ({
         dishId: i.dish_id,
         name: i.name,
@@ -179,6 +213,7 @@ let timer: NodeJS.Timeout | null = null;
 export function startSimulator() {
   if (!config.simEnabled || timer) return;
   timer = setInterval(() => tickSimulator().catch((e) => console.error("[sim]", e)), config.simTickMs);
+  setInterval(() => cleanupDemo().catch((e) => console.error("[demo cleanup]", e)), 3600_000).unref();
   timer.unref();
 }
 export function stopSimulator() {
@@ -252,3 +287,7 @@ export async function cancelOrder(user: any, orderId: string) {
   if (!res) throw new AppError("NOT_CANCELLABLE", "Order can no longer be cancelled", 409);
   return publicOrder(res);
 }
+
+
+
+

@@ -1,7 +1,7 @@
 "use client";
 import { Check, Clock, MapPin, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, streamOrders } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import type { Order } from "@/lib/types";
 
@@ -59,10 +59,25 @@ export default function OrdersPage() {
     }
   }, []);
 
+  const [live, setLive] = useState(false);
   useEffect(() => {
+    // Preferred: server-sent events from the backend simulator. Fallback: poll every 4 s.
+    let poll: ReturnType<typeof setInterval> | null = null;
     load();
-    const t = setInterval(load, 4000); // live tracking
-    return () => clearInterval(t);
+    const stop = streamOrders(
+      (o) => {
+        setOrders(o);
+        setLive(true);
+      },
+      () => {
+        setLive(false);
+        if (!poll) poll = setInterval(load, 4000);
+      }
+    );
+    return () => {
+      stop();
+      if (poll) clearInterval(poll);
+    };
   }, [load]);
 
   async function cancel(id: string) {
@@ -80,7 +95,10 @@ export default function OrdersPage() {
   return (
     <div className="mx-auto max-w-3xl px-5 py-6 sm:px-8">
       <h1 className="font-display text-3xl font-extrabold">Orders</h1>
-      <p className="mt-1 text-sm text-mute">Live status, refreshed every few seconds.</p>
+      <p className="mt-1 flex items-center gap-2 text-sm text-mute">
+        <span className={`inline-block h-2 w-2 rounded-full ${live ? "animate-pulse bg-lime" : "bg-mute"}`} />
+        {live ? "Live: updates pushed from the order simulator" : "Refreshing every few seconds"}
+      </p>
       {orders === null ? (
         <div className="mt-10 flex justify-center gap-1.5"><span className="dot" /><span className="dot" /><span className="dot" /></div>
       ) : orders.length === 0 ? (
@@ -100,6 +118,15 @@ export default function OrdersPage() {
                 </div>
               </div>
               <div className="my-4"><Tracker order={o} /></div>
+              {o.status !== "CANCELLED" && o.status !== "DELIVERED" && (
+                <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-white/10" aria-hidden>
+                  <div className="h-full rounded-full bg-gradient-to-r from-ember to-lime transition-all duration-1000" style={{ width: `${(STEPS.findIndex(([s]) => s === o.status) + 0.5) * 20}%` }} />
+                </div>
+              )}
+              <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-mute">
+                {o.status === "DELIVERED" ? <span className="text-lime">Delivered</span> : o.status !== "CANCELLED" && <span>Estimated arrival {new Date(o.estimated_delivery_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>}
+                {o.history.map((h) => <span key={h.status}>{h.status.replaceAll("_", " ").toLowerCase()} {new Date(h.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>)}
+              </div>
               <ul className="space-y-1 text-sm">
                 {o.items.map((i) => (
                   <li key={i.dish_id} className="flex justify-between text-mute">
@@ -124,3 +151,4 @@ export default function OrdersPage() {
     </div>
   );
 }
+

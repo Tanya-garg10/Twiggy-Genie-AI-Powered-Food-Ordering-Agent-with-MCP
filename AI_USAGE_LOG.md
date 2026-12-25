@@ -32,3 +32,37 @@ This project was built with an AI coding agent (Kiro) working in the repository,
 - The deployed live link has not been created from this environment. A Dockerfile and `render.yaml` are provided.
 - The web UI was built and type-checked, but it was not exercised in a real browser from this environment, so visual polish and layout on real devices are unchecked.
 - Gemini cost figures are estimates from token counts and the price variables in `.env`, not billing data.
+
+
+---
+
+# v2 upgrade (SafeOrder, intelligence, demo, groups, UI)
+
+Same working method as before: an AI coding agent (Kiro) built and tested the changes in the repository; the owner set the scope and answered the planning questions (free Gemini quota, one pass, skip features that have no real data behind them, keep the 8 MCP tool names).
+
+## What the AI did
+
+| Area | What was done | How it was checked |
+|---|---|---|
+| Audit and plan | Read the existing code and listed the gaps against the brief before changing anything | The gap list in the chat, then the phases below |
+| Backend | SafeOrder engine, duplicate prevention, ETA check, tool logging, recommendations, memory, insights, demo mode, group ordering, order SSE, agent fallback | 77 automated tests |
+| Red team | The 15 required scenarios written as MCP-level tests | `tests/redteam.test.ts` |
+| Agent loop tests | A scripted stand-in for Gemini drives the real agent loop, real MCP client and real backend | `tests/agent.test.ts`. Proves our gate, retry, fallback and decision summary, not Gemini's behaviour |
+| Frontend | 8 pages, SafeOrder panel, MCP trace, voice input/output, group page, demo entry | Type-check, production build, and screenshots from a real headless Edge against real servers |
+
+## Corrections made after running things
+
+1. **Text encoding corruption.** PowerShell 5's `Set-Content` wrote some files in the wrong encoding, so the build failed with "Failed to read source code" and `₹` became `?` in several files. The AI re-encoded the files, restored every `₹`, and switched to explicit UTF-8 file writes. A later screenshot showed one more leftover (mojibake on the login page), which was fixed. Lesson: the build passing was not enough, only looking at the page revealed it.
+2. **Chat input clipped at the bottom** when the demo banner was shown (panels assumed the full viewport height). Fixed with a CSS variable for the banner height.
+3. **Cart badge overlapped the chat's "New chat" button on mobile.** Fixed with header padding.
+4. **Keyword fallback returned irrelevant dishes** (Gulab Jamun for a "spicy" request) because it searched with the whole sentence. It now extracts only explicit numbers and obvious words (`fallbackParams`) and the results are labelled as keyword matches.
+5. **A test assumption was wrong**: R001 has no dairy dish, so the group test used tree nuts. The Healthy-mood test assumed Bengaluru has Healthy restaurants; it has none, so the test uses Mumbai (the data was checked, not guessed).
+6. **Disk space** ran out repeatedly. Killed dev servers had left in-memory MongoDB temp folders (hundreds of MB each). They were deleted, and the README now mentions it.
+
+## What the AI did not do, or could not verify
+
+- **Real Gemini conversations after the v2 changes**: the free-tier daily quota was exhausted. The only live Gemini evidence is from before v2 (see README). The real browser run did exercise the "AI unavailable" fallback.
+- **Voice** with a real microphone, the **preview modal** and **group join** in a browser, and **Hinglish** end to end were not exercised.
+- **Zero-waste mode** was not built: the dataset has no portion data, and the owner agreed to skip rather than fake it.
+- **Deployment**: not possible from this environment.
+- **Estimated costs** are token counts times list prices set in `.env`, not billing data.

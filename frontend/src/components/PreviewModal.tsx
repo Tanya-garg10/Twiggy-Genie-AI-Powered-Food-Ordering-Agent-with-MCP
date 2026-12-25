@@ -2,6 +2,7 @@
 import { AlertTriangle, Clock, MapPin, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Preview } from "@/lib/types";
+import { SafeOrderPanel } from "./SafeOrderPanel";
 
 export function PreviewModal({
   preview,
@@ -9,7 +10,7 @@ export function PreviewModal({
   onClose,
 }: {
   preview: Preview;
-  onConfirm: () => void;
+  onConfirm: (highValueAck: boolean) => void;
   onClose: () => void;
 }) {
   const [left, setLeft] = useState(() => Math.max(0, Math.floor((new Date(preview.expires_at).getTime() - Date.now()) / 1000)));
@@ -23,7 +24,7 @@ export function PreviewModal({
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-end bg-black/70 p-0 backdrop-blur-sm sm:place-items-center sm:p-4" role="dialog" aria-modal="true" aria-label="Confirm your order">
-      <div className="glass rise w-full max-w-md rounded-t-3xl p-6 sm:rounded-3xl">
+      <div className="glass rise scroll-thin max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl p-6 sm:rounded-3xl">
         <div className="text-xs font-bold uppercase tracking-[0.18em] text-ember">Review before ordering</div>
         <h2 className="mt-1 font-display text-2xl font-extrabold">{preview.restaurant.name}</h2>
         <ul className="mt-4 space-y-2">
@@ -47,6 +48,7 @@ export function PreviewModal({
           <div className="flex items-center gap-2"><MapPin size={13} /> {preview.delivery_address}</div>
           <div className="flex items-center gap-2"><ShieldCheck size={13} className="text-lime" /> Checked against your diet, allergens and budget</div>
         </div>
+        <div className="mt-4"><SafeOrderPanel safety={preview.safety} compact /></div>
         {needAck && (
           <label className="mt-4 flex cursor-pointer items-start gap-2 rounded-xl border border-amber-300/40 bg-amber-300/10 p-3 text-xs text-amber-100">
             <AlertTriangle size={16} className="mt-0.5 shrink-0" />
@@ -60,7 +62,7 @@ export function PreviewModal({
           <button onClick={onClose} className="rounded-2xl bg-white/10 py-3 font-semibold transition hover:bg-white/15">
             Not yet
           </button>
-          <button onClick={onConfirm} disabled={expired || (needAck && !ack)} className="btn-ember rounded-2xl py-3">
+          <button onClick={() => onConfirm(needAck && ack)} disabled={expired || (needAck && !ack)} className="btn-ember rounded-2xl py-3">
             {expired ? "Expired" : "Confirm & place"}
           </button>
         </div>
@@ -71,3 +73,4 @@ export function PreviewModal({
     </div>
   );
 }
+
