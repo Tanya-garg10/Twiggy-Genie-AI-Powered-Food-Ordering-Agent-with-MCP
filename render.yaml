@@ -3,6 +3,7 @@
 services:
   - type: web
     name: twiggy-genie-api
+    plan: free
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
@@ -25,6 +26,7 @@ services:
 
   - type: web
     name: twiggy-genie-web
+    plan: free
     runtime: node
     rootDir: frontend
     buildCommand: npm ci && npm run build
