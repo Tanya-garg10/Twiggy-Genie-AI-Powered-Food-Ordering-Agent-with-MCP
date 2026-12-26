@@ -66,3 +66,11 @@ Same working method as before: an AI coding agent (Kiro) built and tested the ch
 - **Zero-waste mode** was not built: the dataset has no portion data, and the owner agreed to skip rather than fake it.
 - **Deployment**: not possible from this environment.
 - **Estimated costs** are token counts times list prices set in `.env`, not billing data.
+
+# Deployment hardening pass
+
+- Added a post-deploy smoke script (`npm run smoke`), a database-aware `/health`, graceful shutdown, Docker images for both apps (non-root, health check), `docker-compose.yml` and a two-service Render blueprint.
+- Ran the compiled backend in production mode and the production frontend, and passed all 16 smoke checks against them. Also verified that a production-only install (`npm ci --omit=dev`) loads every module.
+- `npm audit` found a critical advisory chain in the MongoDB driver (reached through Mongoose 8), a high Zod advisory and Next/PostCSS advisories. Upgrading Mongoose to 9, Zod to 4 and Next to 16 gave 0 vulnerabilities, and the 77 tests, the production build and a fresh set of screenshots still pass.
+- A mistake worth recording: a shell variable set for one check (`NODE_ENV=production`) persisted in the same terminal session, so the next `npm install` silently skipped dev dependencies and TypeScript appeared to be missing. It was spotted from an odd `tsc` version, the variables were cleared and everything was reinstalled.
+- Not verified: the Docker images (no Docker daemon available), any hosted deployment, and real Gemini behaviour after the dependency upgrades (quota exhausted; the agent tests use a scripted model).

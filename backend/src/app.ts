@@ -2,6 +2,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import cors from "cors";
 import express, { NextFunction, Request, Response } from "express";
 import helmet from "helmet";
+import mongoose from "mongoose";
 import { config } from "./config";
 import { AppError, toErrorBody } from "./lib/errors";
 import { buildMcpServer } from "./mcp/server";
@@ -27,7 +28,10 @@ export function createApp() {
   app.use(cors({ origin: config.corsOrigins, credentials: false }));
   app.use(express.json({ limit: "100kb" }));
 
-  app.get("/health", (_req, res) => void res.json({ ok: true, service: "twiggy-genie", time: new Date().toISOString() }));
+  app.get("/health", (_req, res) => {
+    const connected = mongoose.connection.readyState === 1;
+    res.status(connected ? 200 : 503).json({ ok: connected, db: connected ? "connected" : "disconnected", service: "twiggy-genie", time: new Date().toISOString() });
+  });
 
   app.post("/mcp", async (req: Request, res: Response) => {
     try {

@@ -8,7 +8,7 @@ Built for India AI Open, Round 2. The official dataset is in `twiggy_genie_v1/` 
 
 ```
 backend/      Express + MongoDB commerce API, MCP server at /mcp, Gemini agent, tests, eval
-frontend/     Next.js 15 + Tailwind 4 web app
+frontend/     Next.js 16 + Tailwind 4 web app
 ARCHITECTURE.md   diagram, schema, API, MCP workflow, security decisions, trade-offs
 AI_USAGE_LOG.md   AI usage log: how AI was used to build this, and what had to be corrected
 ```
@@ -202,12 +202,36 @@ Failures: **#4** asked a clarifying question without a question mark (my check r
 
 ## Deploy
 
-Backend (any Docker host; `render.yaml` is a Render blueprint): set `MONGODB_URI` (Atlas), `GEMINI_API_KEY`, `CORS_ORIGINS=https://<frontend-host>`, `ALLOW_MEMORY_DB=false`, `DEMO_USER=false`. Check `GET /health`.
-Frontend (Vercel or any Node host): root `frontend/`, `NEXT_PUBLIC_API_URL=https://<backend-host>`.
-Proxies must not buffer `text/event-stream` (the server sends `X-Accel-Buffering: no`). The Orders page and chat rely on SSE and fall back to polling.
+Everything below is prepared and was checked locally in production mode (compiled backend with `NODE_ENV=production`, production `next build` and `next start`, and a production-only `npm ci --omit=dev` install). **I could not run the Docker images (the Docker daemon was not available on my machine) and I cannot create the hosted services, so the hosted steps are untested.**
 
-After deploying, verify in an incognito window: `/health`, `POST /api/eval/token`, an MCP `tools/list` with that token, "Try Genie demo", and one full order through the chat.
+### What you need
+1. A **MongoDB Atlas** cluster (free M0 is enough) and its connection string. Allow the API host's IP (or `0.0.0.0/0` for a hackathon demo).
+2. A **Gemini API key** on a plan with enough quota. The free tier (15 requests/min, 500/day) is not enough for judges.
 
+### Option A: Render (API) + Vercel or Render (web)
+- **API**: "New > Blueprint" from this repo (`render.yaml` defines both services) or create a Docker web service with root `backend/`. Set: `MONGODB_URI`, `GEMINI_API_KEY`, `CORS_ORIGINS=https://<web-host>` (comma-separated, no trailing slash). Already set in the blueprint: `ALLOW_MEMORY_DB=false`, `DEMO_USER=false`. Health check path: `/health` (returns 503 until MongoDB is connected).
+- **Web**: root `frontend/`, build `npm ci && npm run build`, start `npm run start`. Set `NEXT_PUBLIC_API_URL=https://<api-host>`. This variable is baked in at **build** time, so redeploy the web app if the API URL changes.
+- Order matters: deploy the API first, then the web app, then put the web URL into the API's `CORS_ORIGINS` and redeploy the API.
+
+### Option B: everything on one machine
+```bash
+export GEMINI_API_KEY=...          # PowerShell: $env:GEMINI_API_KEY="..."
+docker compose up --build          # web :3000, api :4000, MongoDB with a volume
+```
+
+### Verify the deployment (one command)
+```bash
+cd backend
+BASE_URL=https://<api-host> WEB_URL=https://<web-host> npm run smoke
+```
+It uses a throwaway eval user and checks: `/health` (including the database), `/api/eval/token`, `/mcp` auth, the 8 tool names, search with allergen filtering, a diet guardrail rejection, `place_order` without a preview rejected, a full add → preview → place flow, confirmation reuse rejected, track/cancel, the SSE order stream, demo mode, cross-user isolation, the web pages, and the CORS preflight from the web origin. The last run, against the compiled production build with the in-memory database, passed all 16 checks. It does not test the Gemini agent; try one chat message yourself after deploying.
+
+Then, in an incognito window: "Try Genie demo" and place one order through the chat.
+
+Notes: proxies must not buffer `text/event-stream` (the server sends `X-Accel-Buffering: no`; the Orders page falls back to polling if SSE fails). Set `EVAL_TOKEN_ENABLED=false` only if you do not need the evaluation endpoint (the hackathon tests do).
+
+### Dependency security
+`npm audit --omit=dev` reports **0 vulnerabilities** in both packages after upgrading Mongoose 8 → 9 (MongoDB driver advisories, relevant for `mongodb+srv` Atlas URLs), Zod 3 → 4 and Next 15 → 16. TypeScript is pinned to 5.9. All 77 tests still pass on the new versions.
 ## Known limitations
 
 - No live deployment yet. A paid Gemini key is needed for a public demo (free tier: 15 requests/minute, 500/day).

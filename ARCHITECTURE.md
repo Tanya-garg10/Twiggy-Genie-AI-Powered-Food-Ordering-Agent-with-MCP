@@ -45,7 +45,7 @@ backend/
   src/routes/           REST + agent SSE routes
   src/scripts/          eval.ts (evaluation), chat.ts (CLI)
   tests/                vitest: API, guardrails, MCP
-frontend/               Next.js 15 + Tailwind 4
+frontend/               Next.js 16 + Tailwind 4
 ```
 
 ## 3. Database schema (MongoDB)

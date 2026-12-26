@@ -1,4 +1,5 @@
-# Render blueprint: backend (Docker). The frontend deploys to Vercel (see README).
+# Render blueprint: API (Docker) + web app (Node). Create it with "New > Blueprint".
+# Secrets marked sync:false are asked for in the Render dashboard; none are stored in this repo.
 services:
   - type: web
     name: twiggy-genie-api
@@ -8,14 +9,26 @@ services:
     healthCheckPath: /health
     envVars:
       - key: MONGODB_URI
-        sync: false
+        sync: false # MongoDB Atlas connection string
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
       - key: CORS_ORIGINS
-        sync: false # e.g. https://your-frontend.vercel.app
-      - key: DEMO_USER
-        value: "false" # public demo password: keep off in real deployments
+        sync: false # the web app URL, e.g. https://twiggy-genie-web.onrender.com
       - key: ALLOW_MEMORY_DB
         value: "false"
+      - key: DEMO_USER
+        value: "false" # the fixed demo login has a public password; the one-click demo stays on
+      - key: DEMO_MODE_ENABLED
+        value: "true"
+
+  - type: web
+    name: twiggy-genie-web
+    runtime: node
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        sync: false # the API URL, e.g. https://twiggy-genie-api.onrender.com (needed at BUILD time)
