@@ -1,5 +1,6 @@
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { expandLocalOrigins } from "../src/config";
 import { dishViolation } from "../src/services/guardrails";
 import { Ctx, call, evalToken, mcpClient, setup, teardown } from "./helpers";
 
@@ -105,5 +106,12 @@ describe("SafeOrder report, ETA, duplicates, logs", () => {
     expect(bad.error_code).toBe("CONFIRMATION_INVALID");
     expect(typeof bad.ms).toBe("number");
     expect((await request(ctx.app).get("/api/tool-logs").set(auth(other))).body.logs).toHaveLength(0);
+  });
+});
+
+describe("CORS origins", () => {
+  it("treats localhost and 127.0.0.1 as the same machine, and leaves real hosts alone", () => {
+    expect(expandLocalOrigins(["http://127.0.0.1:3000"]).sort()).toEqual(["http://127.0.0.1:3000", "http://localhost:3000"]);
+    expect(expandLocalOrigins(["https://app.example.com"])).toEqual(["https://app.example.com"]);
   });
 });

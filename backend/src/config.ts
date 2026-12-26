@@ -6,15 +6,30 @@ const num = (v: string | undefined, d: number) => {
   return v !== undefined && v !== "" && Number.isFinite(n) ? n : d;
 };
 
+/** localhost and 127.0.0.1 are different origins to a browser; treat them as the same machine. */
+export function expandLocalOrigins(list: string[]): string[] {
+  const out = new Set(list);
+  for (const o of list) {
+    const m = /^(https?):\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.exec(o);
+    if (m) {
+      out.add(`${m[1]}://localhost${m[3] ?? ""}`);
+      out.add(`${m[1]}://127.0.0.1${m[3] ?? ""}`);
+    }
+  }
+  return [...out];
+}
+
 export const config = {
   port: num(process.env.PORT, 4000),
   mongoUri: process.env.MONGODB_URI || "",
   // When true and MONGODB_URI is empty, an in-memory MongoDB is started (dev only).
   allowMemoryDb: process.env.ALLOW_MEMORY_DB !== "false",
-  corsOrigins: (process.env.CORS_ORIGINS || "http://localhost:3000")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean),
+  corsOrigins: expandLocalOrigins(
+    (process.env.CORS_ORIGINS || "http://localhost:3000")
+      .split(",")
+      .map((s) => s.trim().replace(/\/$/, ""))
+      .filter(Boolean)
+  ),
   dataDir: process.env.DATASET_DIR || path.resolve(__dirname, "..", "data"),
   tokenTtlHours: num(process.env.TOKEN_TTL_HOURS, 24 * 7),
   evalTokenTtlHours: num(process.env.EVAL_TOKEN_TTL_HOURS, 24),
