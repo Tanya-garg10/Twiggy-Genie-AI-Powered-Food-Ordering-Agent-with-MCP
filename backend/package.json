@@ -2,6 +2,7 @@
   "name": "twiggy-genie-backend",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "description": "Twiggy commerce API, MCP server and Genie agent",
   "main": "dist/server.js",
   "scripts": {

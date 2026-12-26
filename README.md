@@ -240,3 +240,9 @@ Notes: proxies must not buffer `text/event-stream` (the server sends `X-Accel-Bu
 - Prompt-injection filtering of restaurant text is pattern-based. The stronger protections are structural: no tool can change the address, and an order needs a confirmation id plus a user message in a later turn.
 - Group checkout validates items against the host's profile too, so a friend's non-veg pick is rejected for a vegetarian host.
 - Dish photos are per-cuisine stock images.
+
+## License
+
+The code in this repository is released under the [MIT License](LICENSE), copyright (c) 2026 Tanya Garg.
+
+The dataset in `twiggy_genie_v1/` (and its copy in `backend/data/`) was provided by the India AI Open organisers for this hackathon. It is not covered by the MIT License; check the organisers' terms before reusing it.
