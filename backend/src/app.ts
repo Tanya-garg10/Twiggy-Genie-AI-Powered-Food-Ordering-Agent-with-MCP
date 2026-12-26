@@ -28,6 +28,8 @@ export function createApp() {
   app.use(cors({ origin: config.corsOrigins, credentials: false }));
   app.use(express.json({ limit: "100kb" }));
 
+  app.get("/", (_req, res) => void res.json({ service: "twiggy-genie-api", status: "running", health: "/health", mcp: "/mcp (POST, Bearer token)", evalToken: "POST /api/eval/token", note: "This is the API. The web app is a separate service." }));
+
   app.get("/health", (_req, res) => {
     const connected = mongoose.connection.readyState === 1;
     res.status(connected ? 200 : 503).json({ ok: connected, db: connected ? "connected" : "disconnected", service: "twiggy-genie", time: new Date().toISOString() });
