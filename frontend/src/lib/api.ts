@@ -33,7 +33,7 @@ const qs = (o: Record<string, unknown>) => {
   const p = new URLSearchParams();
   Object.entries(o).forEach(([k, v]) => v !== undefined && v !== "" && v !== null && p.set(k, String(v)));
   const s = p.toString();
-  return s ? `₹${s}` : "";
+  return s ? `?${s}` : "";
 };
 
 export const api = {
@@ -98,7 +98,7 @@ export function streamOrders(onOrders: (o: Order[]) => void, onError: () => void
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
-      for (;;) {
+      for (; ;) {
         const { value, done } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
@@ -150,7 +150,7 @@ export async function streamChat(
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = "";
-  for (;;) {
+  for (; ;) {
     const { value, done } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });

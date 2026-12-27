@@ -61,8 +61,8 @@ export default function ExplorePage() {
         {user && user.profile.allergens.length > 0 ? ` and ${user.profile.allergens.join(", ")}-free` : ""} are shown. Closed restaurants are hidden.
       </p>
 
-      <div className="glass mt-5 grid gap-3 rounded-3xl p-4 sm:grid-cols-2 lg:grid-cols-6">
-        <div className="relative lg:col-span-2">
+      <div className="glass mt-5 grid gap-3 rounded-3xl p-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+        <div className="relative sm:col-span-2 lg:col-span-3 2xl:col-span-2">
           <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-mute" />
           <input className="input !pl-9" placeholder="Biryani, dosa, paneer…" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
@@ -79,7 +79,7 @@ export default function ExplorePage() {
           <option value="4" className="bg-char">4.0+</option>
           <option value="4.5" className="bg-char">4.5+</option>
         </select>
-        <select className="input lg:col-span-2" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
+        <select className="input sm:col-span-2 lg:col-span-1 2xl:col-span-2" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
           <option value="relevance" className="bg-char">Sort: relevance</option>
           <option value="rating" className="bg-char">Sort: rating</option>
           <option value="eta" className="bg-char">Sort: fastest</option>
